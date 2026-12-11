@@ -24,7 +24,7 @@ OpenCode (ab 2.4) kann Claude Agent über mehrere Claude-Code-Anmeldungen führe
 Die Nutzung von OpenChamber liest davon nur ein Konto (`~/.claude`). Steht Claude in der Auswahl, zeigt der Abschnitt die übrigen Konten direkt darunter:
 
 - **Woher die Werte kommen:** Jede Antwort von Claude Agent trägt die Limits ihres Kontos, und OpenCode legt sie in seiner Datenbank ab. Die Erweiterung liest von dort nur lesend die neueste Antwort je Konto. Anmeldedaten und Token fasst sie nicht an, und sie fragt bei Anthropic nichts selbst ab.
-- **5-Stunden-Limit:** Für diese Konten erscheint auch das 5-Stunden-Fenster, mit Prognose ab dem ersten Siebtel (43 Minuten).
+- **5-Stunden-Limit:** Für alle Claude-Konten gilt dieselbe Regel, auch für das, das OpenChamber liest: Meldet ein Konto ein 5-Stunden-Fenster, erscheint es mit Prognose ab dem ersten Siebtel (43 Minuten). Hat sein Plan keins, steht dort nur das 7-Tage-Limit. Ein 5-Stunden-Fenster, das gerade nicht läuft, heißt „frei“.
 - **Ruhende Konten:** Ein Konto, über das gerade nichts läuft, verbraucht nichts. Sein letzter Stand bleibt deshalb bis zum Reset richtig, die Prognose rechnet mit der Pause. Ist der Stand älter als eine Viertelstunde, steht darüber, von wann er ist. Ein seither zurückgesetztes Fenster heißt „frei“.
 - **aktiv:** markiert das Konto, mit dem OpenCode neue Chats beginnt.
 - **Namen:** In den Einstellungen bekommt jedes Konto einen Namen, etwa „Ultra“ und „Max“. Ohne Namen steht der Ordner da.

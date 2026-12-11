@@ -248,12 +248,20 @@ const claudeAccounts = async () => {
   }
 };
 
-/** OpenChamber's Claude reading with the account's name and state, the other accounts right after it. */
+/**
+ * OpenChamber's Claude reading with the account's name and state, the other
+ * accounts right after it. Every Claude account follows one rule, whichever
+ * way it is read: the windows its plan reports, the five-hour one included,
+ * so an account whose plan has none shows its week only.
+ */
 const withClaudeAccounts = (readings, accounts) => {
   if (!accounts) return readings;
   const at = readings.findIndex((reading) => reading.id === 'claude');
   const merged = [...readings];
-  if (at >= 0 && accounts.own) merged[at] = { ...merged[at], displayName: accounts.own.name, active: accounts.own.active };
+  if (at >= 0) {
+    merged[at] = { ...merged[at], short: true };
+    if (accounts.own) merged[at] = { ...merged[at], displayName: accounts.own.name, active: accounts.own.active };
+  }
   merged.splice(at >= 0 ? at + 1 : merged.length, 0, ...accounts.readings);
   return merged;
 };

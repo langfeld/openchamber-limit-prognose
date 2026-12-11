@@ -52,7 +52,7 @@ export const minElapsedFor = (windowMs) => Math.min(MIN_ELAPSED_MS, windowMs / 7
  * - `early`: the window's first seventh, no projection yet;
  * - `exhausted`: used up;
  * - `reset`: the reset lies before `now`, so the reading predates the new window;
- * - `idle`: reset since, and the account has not been used again (`window.idle`);
+ * - `idle`: not running: reset since and not used again, or not begun yet (`window.idle`);
  * - `unknown`: no share, or no reset time to count from.
  *
  * The verdict follows the whole percent the section shows, so a forecast shown
@@ -106,7 +106,9 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
  * Claude Agent accounts (`claude-agent.js`) add `displayName`, which replaces
  * the provider's own, `short`, which shows their five-hour window too,
  * `active` for the account new chats start on, and `passive` with
- * `restingSince` for values that come from the account's newest reply.
+ * `restingSince` for values that come from the account's newest reply. A
+ * five-hour window without a reset time and with nothing used has not begun
+ * and shows as `idle`.
  *
  * Providers without a window to show are left out, also when their latest
  * read failed. A provider with earlier windows keeps them, marked `stale`; one
@@ -137,9 +139,12 @@ export const buildForecast = ({ readings, selectedModels = {}, now }) => {
     }
 
     const add = (key, label, model, window) => {
-      const length = weeklyWindowLength(label, window) ?? (short ? shortWindowLength(label, window) : null);
+      const weekly = weeklyWindowLength(label, window);
+      const length = weekly ?? (short ? shortWindowLength(label, window) : null);
       if (length === null) return;
-      provider.windows.push({ key, label, model, ...forecastWindow(window, sampledAt, length) });
+      // A five-hour window that has not begun has no reset time yet: free, not unknown.
+      const notBegun = weekly === null && finite(window?.resetAt) === null && (finite(window?.usedPercent) ?? 0) === 0;
+      provider.windows.push({ key, label, model, ...forecastWindow(notBegun ? { ...window, idle: true } : window, sampledAt, length) });
     };
     for (const [label, window] of Object.entries(result.usage?.windows ?? {})) {
       add(`window-${label}`, label, null, window);

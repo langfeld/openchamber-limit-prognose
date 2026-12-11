@@ -48,10 +48,15 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
   if (req.url === '/api/quota/providers') return reply(200, { providers: behavior.configured });
   if (req.url === '/api/quota/claude') {
     if (behavior.claude === 'fail') return reply(200, { providerId: 'claude', providerName: 'Claude', ok: false, configured: true, error: 'Request failed (429)', usage: null });
+    // A plan with a five-hour limit reports it before the week; one not begun has no reset time yet.
+    const five = {
+      running: { '5h': { usedPercent: 40, windowSeconds: 18000, resetAt: Date.now() + 2 * HOUR } },
+      notBegun: { '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null } },
+    }[behavior.claudeFive] ?? {};
     return reply(200, {
       providerId: 'claude', providerName: 'Claude', ok: true, configured: true, fetchedAt: Date.now(),
       usage: {
-        windows: { '7d': weekly(30) },
+        windows: { ...five, '7d': weekly(30) },
         models: { Fable: { windows: { '7d': weekly(60) } }, Opus: { windows: { '7d': weekly(5) } } },
       },
     });
@@ -215,6 +220,12 @@ describe('forecast', () => {
     assert.equal(hits.get('/api/quota/github-copilot-addon'), undefined);
     // Every model shows without a saved pick.
     assert.equal(body.providers[0].windows.length, 3);
+  });
+
+  it('leaves out the five-hour window with a single Claude account, as before', async () => {
+    behavior.claudeFive = 'running';
+    const { body } = await refresh();
+    assert.deepEqual(body.providers[0].windows.map((window) => window.key), ['window-7d', 'model-Fable-7d']);
   });
 
   it('names the cause when the reading fails as a whole', async () => {
@@ -400,6 +411,21 @@ describe('Claude Agent accounts', () => {
     assert.equal(max.restingSince, replyAt);
     // Projected as of now, so an account at rest slows down.
     assert.ok(max.sampledAt >= replyAt + HOUR - 1000);
+  });
+
+  it('treats OpenChamber\'s Claude account like the others: the five-hour window when its plan has one', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    // A plan without one, as the stand-in reports by default: the week only.
+    let { body } = await refresh();
+    assert.deepEqual(body.providers[0].windows.map((window) => window.key), ['window-7d', 'model-Fable-7d']);
+    behavior.claudeFive = 'running';
+    ({ body } = await refresh());
+    assert.deepEqual(body.providers[0].windows.map((window) => [window.key, window.status]), [
+      ['window-5h', 'ok'], ['window-7d', 'ok'], ['model-Fable-7d', 'over'],
+    ]);
+    behavior.claudeFive = 'notBegun';
+    ({ body } = await refresh());
+    assert.deepEqual([body.providers[0].windows[0].key, body.providers[0].windows[0].status], ['window-5h', 'idle']);
   });
 
   it('reads again at once when a name changes', async () => {

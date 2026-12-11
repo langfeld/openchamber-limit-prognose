@@ -185,6 +185,18 @@ describe('buildForecast', () => {
       ['Claude', null, false, null],
     ]);
   });
+
+  it('shows a five-hour window that has not begun as free', () => {
+    const notBegun = { ...claude, usage: { windows: { '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null }, '7d': weekly(25, 84) } } };
+    const { providers } = buildForecast({ readings: [{ ...fresh(notBegun), short: true }], now });
+    assert.deepEqual(providers[0].windows.map((window) => [window.key, window.status]), [['window-5h', 'idle'], ['window-7d', 'ok']]);
+    // A share without a reset time says nothing about when the window began.
+    const odd = { ...claude, usage: { windows: { '5h': { usedPercent: 30, windowSeconds: 18000, resetAt: null } } } };
+    assert.equal(buildForecast({ readings: [{ ...fresh(odd), short: true }], now }).providers[0].windows[0].status, 'unknown');
+    // Weekly windows keep their own rules.
+    const week = { ...claude, usage: { windows: { '7d': { usedPercent: 0, windowSeconds: 604800, resetAt: null } } } };
+    assert.equal(buildForecast({ readings: [fresh(week)], now }).providers[0].windows[0].status, 'unknown');
+  });
 });
 
 describe('five-hour windows', () => {
