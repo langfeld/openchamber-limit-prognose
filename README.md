@@ -6,7 +6,7 @@ Erweiterung für OpenChamber (ab 2.6.0). Sie zeigt im Arbeitsstatus-Panel rechts
 
 - **Volle Farbe:** schon verbraucht.
 - **Helle Verlängerung:** was bis zum Reset noch dazukommt, wenn du im bisherigen Tempo weiterarbeitest.
-- **Strich:** wie viel bei gleichmäßiger Nutzung bis jetzt dran wäre. Liegt die Füllung links davon, reicht das Limit.
+- **Strich:** wie viel bei gleichmäßiger Nutzung bis jetzt dran wäre. Liegt die Füllung links davon, reicht das Limit. Er steht auch auf einer vollen Leiste: Was rechts davon liegt, ist die Zeit bis zum Reset.
 - **Lücken (Tagesmarken):** teilen die Leiste in die sieben Tage seit dem Reset. Jeder Abschnitt ist das Budget eines Tages. Der Strich steht im Abschnitt des laufenden Tages. Reicht die Füllung über dessen Ende hinaus, nutzt du schon das Budget der folgenden Tage.
 - **Farbe:** Grün reicht (Prognose unter 85 %). Gelb wird knapp (85 bis 100 %). Rot reicht nicht, darunter steht, ab wann das Limit leer ist.
 

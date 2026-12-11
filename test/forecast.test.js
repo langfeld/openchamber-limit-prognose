@@ -84,7 +84,10 @@ describe('forecastWindow', () => {
   });
 
   it('reports a used-up limit as exhausted, also early or without a reset time', () => {
-    assert.equal(forecastWindow(weekly(100, 120), now).status, 'exhausted');
+    const usedUp = forecastWindow(weekly(100, 120), now);
+    assert.equal(usedUp.status, 'exhausted');
+    // The mark stays on a used-up bar and shows how far the week has run.
+    assert.equal(usedUp.elapsedPercent, (120 / 168) * 100);
     assert.equal(forecastWindow(weekly(100, 3), now).status, 'exhausted');
     const noReset = forecastWindow({ usedPercent: 100, resetAt: null }, now);
     assert.equal(noReset.status, 'exhausted');

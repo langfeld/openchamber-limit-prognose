@@ -103,7 +103,7 @@ const tooltip = (window, provider, now, messages, dayMarks) => {
   } else if (window.status === 'early') {
     lines.push(pace, day, (daily ? text.early : text.earlyShort)(formatMoment(window.forecastFrom, now, messages)));
   } else if (window.status === 'exhausted') {
-    lines.push(text.exhausted, reset === null ? null : text.resetAt(reset));
+    lines.push(pace, day, text.exhausted, reset === null ? null : text.resetAt(reset));
   } else if (window.status === 'reset') {
     lines.push(text.reset);
   } else if (window.status === 'idle') {
@@ -111,14 +111,15 @@ const tooltip = (window, provider, now, messages, dayMarks) => {
   } else {
     lines.push(text.unknown);
   }
-  if (pace && window.status !== 'exhausted') lines.push(text.mark);
+  if (pace) lines.push(text.mark);
   if (provider.passive && provider.restingSince !== null) lines.push(text.passive(formatStamp(provider.restingSince, now, messages)));
   return lines.filter(Boolean).join('\n');
 };
 
 /**
  * Track, forecast and fill sit in one layer, which the day marks cut; the mark
- * stands above it, so the gaps never cut through the mark.
+ * stands above it, so the gaps never cut through the mark. A used-up bar keeps
+ * its mark too: there it shows how far the window has run until the reset.
  */
 const bar = (window, dayMarks) => {
   const used = Math.max(0, Math.min(100, window.usedPercent ?? 0));
@@ -140,7 +141,7 @@ const bar = (window, dayMarks) => {
   fill.style.width = `${used}%`;
   track.append(fill);
   node.append(track);
-  if (window.elapsedPercent !== null && window.status !== 'exhausted') {
+  if (window.elapsedPercent !== null) {
     const mark = el('span', 'lp-mark');
     mark.style.insetInlineStart = `${window.elapsedPercent}%`;
     node.append(mark);

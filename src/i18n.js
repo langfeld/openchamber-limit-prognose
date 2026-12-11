@@ -93,7 +93,7 @@ const de = {
     legendItems: [
       'Volle Farbe: schon verbraucht.',
       'Helle Verlängerung: was bis zum Reset noch dazukommt, wenn du im bisherigen Tempo weiterarbeitest. Das Tempo ist der Durchschnitt seit dem letzten Reset, Nächte und Pausen eingerechnet.',
-      'Strich: wie viel bei gleichmäßiger Nutzung bis jetzt dran wäre. Liegt die Füllung links davon, reicht das Limit.',
+      'Strich: wie viel bei gleichmäßiger Nutzung bis jetzt dran wäre. Liegt die Füllung links davon, reicht das Limit. Er steht auch auf einer vollen Leiste: Was rechts davon liegt, ist die Zeit bis zum Reset.',
       'Lücken (Tagesmarken): teilen die Leiste in die sieben Tage seit dem Reset, jeder Abschnitt ist das Budget eines Tages. Der Strich steht im Abschnitt des laufenden Tages. Reicht die Füllung über dessen Ende hinaus, nutzt du schon das Budget der folgenden Tage.',
       'Grün reicht (Prognose unter 85 %), Gelb wird knapp (85 bis 100 %), Rot reicht nicht. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau.',
     ],
@@ -191,7 +191,7 @@ const en = {
     legendItems: [
       'Solid colour: used so far.',
       'Light extension: what the current pace adds until the reset. The pace is the average since the last reset, nights and breaks included.',
-      'Mark: how much an even pace would have used by now. A fill left of it means the limit lasts.',
+      'Mark: how much an even pace would have used by now. A fill left of it means the limit lasts. It stands on a full bar too: what lies right of it is the time until the reset.',
       'Gaps (day marks): split the bar into the seven days since the reset; each part is one day\'s budget. The mark stands in the part of the current day. A fill past its end already uses the budget of the days ahead.',
       'Green lasts (forecast below 85%), yellow gets tight (85 to 100%), red runs out. The first day after a reset has no forecast yet, and the bar is grey.',
     ],

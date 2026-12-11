@@ -1909,7 +1909,7 @@ ${GUEST_UI_LOOK_CSS}`;
       legendItems: [
         "Volle Farbe: schon verbraucht.",
         "Helle Verl\xE4ngerung: was bis zum Reset noch dazukommt, wenn du im bisherigen Tempo weiterarbeitest. Das Tempo ist der Durchschnitt seit dem letzten Reset, N\xE4chte und Pausen eingerechnet.",
-        "Strich: wie viel bei gleichm\xE4\xDFiger Nutzung bis jetzt dran w\xE4re. Liegt die F\xFCllung links davon, reicht das Limit.",
+        "Strich: wie viel bei gleichm\xE4\xDFiger Nutzung bis jetzt dran w\xE4re. Liegt die F\xFCllung links davon, reicht das Limit. Er steht auch auf einer vollen Leiste: Was rechts davon liegt, ist die Zeit bis zum Reset.",
         "L\xFCcken (Tagesmarken): teilen die Leiste in die sieben Tage seit dem Reset, jeder Abschnitt ist das Budget eines Tages. Der Strich steht im Abschnitt des laufenden Tages. Reicht die F\xFCllung \xFCber dessen Ende hinaus, nutzt du schon das Budget der folgenden Tage.",
         "Gr\xFCn reicht (Prognose unter 85 %), Gelb wird knapp (85 bis 100 %), Rot reicht nicht. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau."
       ],
@@ -2006,7 +2006,7 @@ ${GUEST_UI_LOOK_CSS}`;
       legendItems: [
         "Solid colour: used so far.",
         "Light extension: what the current pace adds until the reset. The pace is the average since the last reset, nights and breaks included.",
-        "Mark: how much an even pace would have used by now. A fill left of it means the limit lasts.",
+        "Mark: how much an even pace would have used by now. A fill left of it means the limit lasts. It stands on a full bar too: what lies right of it is the time until the reset.",
         "Gaps (day marks): split the bar into the seven days since the reset; each part is one day's budget. The mark stands in the part of the current day. A fill past its end already uses the budget of the days ahead.",
         "Green lasts (forecast below 85%), yellow gets tight (85 to 100%), red runs out. The first day after a reset has no forecast yet, and the bar is grey."
       ],
@@ -2150,7 +2150,7 @@ ${GUEST_UI_LOOK_CSS}`;
     } else if (window2.status === "early") {
       lines.push(pace, day, (daily ? text.early : text.earlyShort)(formatMoment(window2.forecastFrom, now, messages2)));
     } else if (window2.status === "exhausted") {
-      lines.push(text.exhausted, reset === null ? null : text.resetAt(reset));
+      lines.push(pace, day, text.exhausted, reset === null ? null : text.resetAt(reset));
     } else if (window2.status === "reset") {
       lines.push(text.reset);
     } else if (window2.status === "idle") {
@@ -2158,7 +2158,7 @@ ${GUEST_UI_LOOK_CSS}`;
     } else {
       lines.push(text.unknown);
     }
-    if (pace && window2.status !== "exhausted") lines.push(text.mark);
+    if (pace) lines.push(text.mark);
     if (provider.passive && provider.restingSince !== null) lines.push(text.passive(formatStamp(provider.restingSince, now, messages2)));
     return lines.filter(Boolean).join("\n");
   };
@@ -2182,7 +2182,7 @@ ${GUEST_UI_LOOK_CSS}`;
     fill.style.width = `${used}%`;
     track.append(fill);
     node.append(track);
-    if (window2.elapsedPercent !== null && window2.status !== "exhausted") {
+    if (window2.elapsedPercent !== null) {
       const mark = el2("span", "lp-mark");
       mark.style.insetInlineStart = `${window2.elapsedPercent}%`;
       node.append(mark);
