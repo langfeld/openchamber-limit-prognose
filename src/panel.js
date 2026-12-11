@@ -3,13 +3,15 @@
 // panel follows changes made elsewhere the same way.
 
 import { connectHost } from '@openchamber/sdk';
-import { applyHostReady, mountButton, mountCheckbox, mountSelect, mountSwitch } from '@openchamber/sdk/ui';
+import { applyHostReady, mountButton, mountCheckbox, mountSelect, mountSwitch, mountTextField } from '@openchamber/sdk/ui';
 
-import { BAR_HEIGHTS, INTERVALS, normalizeSettings } from '../service/settings.js';
+import { ACCOUNT_NAME_MAX, BAR_HEIGHTS, INTERVALS, normalizeSettings } from '../service/settings.js';
 import { messagesFor } from './i18n.js';
 import { BODY_TEXT_REM, hostRootPx } from './text-scale.js';
 
 const SETTINGS_RETRY_MS = 5 * 1000;
+/** A name is saved this long after the last key, not on every key. */
+const NAME_SAVE_MS = 700;
 
 const STYLE = `
 :root { color-scheme: light dark; }
@@ -38,6 +40,9 @@ let choices = null;
 let note = null;
 let booted = false;
 let handles = [];
+/** Account names typed but not saved yet, and the wait before saving them. */
+let pendingNames = null;
+let nameTimer = null;
 
 const request = async (method, path, body, query) => {
   const result = await host.serviceRequest({
@@ -79,6 +84,32 @@ const save = async (patch) => {
   }
   if ('providers' in patch) await loadProviders();
   render();
+};
+
+/** While a name is typed, redrawing would take the field's focus away. */
+const typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
+
+const saveNames = async () => {
+  const accountNames = pendingNames;
+  pendingNames = null;
+  try {
+    accept(await request('PUT', '/settings', { ...settings, accountNames }));
+    note = null;
+    if (!typing()) render();
+  } catch {
+    note = messages.panel.saveFailed;
+    render();
+  }
+};
+
+const queueName = (key, value) => {
+  const names = { ...(pendingNames ?? settings.accountNames) };
+  const name = value.trim().slice(0, ACCOUNT_NAME_MAX);
+  if (name) names[key] = name;
+  else delete names[key];
+  pendingNames = names;
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => void saveNames(), NAME_SAVE_MS);
 };
 
 const toggleProvider = (id, checked) => {
@@ -144,6 +175,24 @@ const render = () => {
   }
   panel.append(providers);
 
+  // Only when OpenCode runs Claude Agent on more than one login.
+  const accounts = choices?.claudeAccounts ?? [];
+  if (accounts.length > 1) {
+    const names = pendingNames ?? settings.accountNames;
+    const section = document.createElement('section');
+    section.className = 'lp-group';
+    section.append(heading('h2', text.accounts), muted(text.accountsHint));
+    for (const account of accounts) {
+      mount(section, mountTextField, {
+        label: account.key,
+        value: names[account.key] ?? '',
+        placeholder: text.accountPlaceholder,
+        onChange: (value) => queueName(account.key, value),
+      });
+    }
+    panel.append(section);
+  }
+
   const display = document.createElement('section');
   display.className = 'lp-group';
   display.append(heading('h2', text.display));
@@ -194,7 +243,7 @@ const followSettings = async () => {
     try {
       if (accept(await request('GET', '/settings/wait', undefined, { since: String(version) }))) {
         await loadProviders();
-        render();
+        if (!typing()) render();
       }
     } catch {
       await new Promise((resolve) => setTimeout(resolve, SETTINGS_RETRY_MS));

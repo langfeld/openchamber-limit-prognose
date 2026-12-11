@@ -5,14 +5,17 @@
 // too little about the week, so it gets no forecast yet.
 
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-/** Time a window has to run before its pace is projected. */
+export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+/** Time a weekly window has to run before its pace is projected: its first day. */
 export const MIN_ELAPSED_MS = 24 * 60 * 60 * 1000;
 /** Projected share from which the limit counts as tight. */
 export const TIGHT_PERCENT = 85;
 /** Leeway for providers that report a week a few seconds or minutes short. */
 const WEEK_TOLERANCE_MS = 60 * 60 * 1000;
+const SHORT_TOLERANCE_MS = 10 * 60 * 1000;
 
 const WEEKLY_LABELS = new Set(['7d', 'weekly']);
+const SHORT_LABELS = new Set(['5h']);
 
 const finite = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
@@ -29,14 +32,27 @@ export const weeklyWindowLength = (label, window) => {
   return WEEKLY_LABELS.has(label) ? WEEK_MS : null;
 };
 
+/** Length of a five-hour window in ms, or null for any other window; only shown where a reading asks for it. */
+export const shortWindowLength = (label, window) => {
+  const seconds = finite(window?.windowSeconds);
+  if (seconds !== null && seconds > 0) {
+    return Math.abs(seconds * 1000 - FIVE_HOURS_MS) <= SHORT_TOLERANCE_MS ? seconds * 1000 : null;
+  }
+  return SHORT_LABELS.has(label) ? FIVE_HOURS_MS : null;
+};
+
+/** The first seventh of a window has no projection yet: a day of a week, 43 minutes of five hours. */
+export const minElapsedFor = (windowMs) => Math.min(MIN_ELAPSED_MS, windowMs / 7);
+
 /**
- * Forecast for one weekly window as of `now`, the time of its reading.
+ * Forecast for one window as of `now`, the time of its reading.
  *
  * `status` is one of
  * - `ok`, `tight`, `over`: projected to the reset; `over` with the time the limit runs out;
- * - `early`: the window's first day, no projection yet;
+ * - `early`: the window's first seventh, no projection yet;
  * - `exhausted`: used up;
  * - `reset`: the reset lies before `now`, so the reading predates the new window;
+ * - `idle`: reset since, and the account has not been used again (`window.idle`);
  * - `unknown`: no share, or no reset time to count from.
  *
  * The verdict follows the whole percent the section shows, so a forecast shown
@@ -56,6 +72,7 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
     exhaustAt: null,
     forecastFrom: null,
   };
+  if (window?.idle === true) return { ...result, status: 'idle', usedPercent: 0 };
   if (used === null) return result;
   if (resetAt !== null && resetAt <= now) return { ...result, status: 'reset' };
 
@@ -63,8 +80,9 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
   if (elapsed !== null) result.elapsedPercent = (elapsed / windowMs) * 100;
   if (used >= 100) return { ...result, status: 'exhausted' };
   if (elapsed === null) return result;
-  if (elapsed < MIN_ELAPSED_MS) {
-    return { ...result, status: 'early', forecastFrom: resetAt - windowMs + MIN_ELAPSED_MS };
+  const minElapsed = minElapsedFor(windowMs);
+  if (elapsed < minElapsed) {
+    return { ...result, status: 'early', forecastFrom: resetAt - windowMs + minElapsed };
   }
 
   const projected = (used * windowMs) / elapsed;
@@ -85,23 +103,32 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
  * failed. With a failure, `result` is the last good one, or null when there
  * never was one. Each window is projected as of its own reading.
  *
- * Providers without a weekly window are left out, also when their latest read
- * failed. A provider with earlier windows keeps them, marked `stale`; one that
- * was never read keeps its `error`, so the section can say so.
+ * Claude Agent accounts (`claude-agent.js`) add `displayName`, which replaces
+ * the provider's own, `short`, which shows their five-hour window too,
+ * `active` for the account new chats start on, and `passive` with
+ * `restingSince` for values that come from the account's newest reply.
+ *
+ * Providers without a window to show are left out, also when their latest
+ * read failed. A provider with earlier windows keeps them, marked `stale`; one
+ * that was never read keeps its `error`, so the section can say so.
  *
  * Model windows follow OpenChamber's own Usage section: when the user picked
  * models for a provider, only those show.
  */
 export const buildForecast = ({ readings, selectedModels = {}, now }) => {
   const providers = [];
-  for (const { id, name, result, sampledAt, failure } of readings) {
+  for (const reading of readings) {
+    const { id, name, displayName, result, sampledAt, failure, short = false } = reading;
     const provider = {
       id,
-      name: result?.providerName || name || id,
+      name: displayName || result?.providerName || name || id,
       windows: [],
       sampledAt: result ? sampledAt : null,
       stale: null,
       error: null,
+      active: typeof reading.active === 'boolean' ? reading.active : null,
+      passive: reading.passive === true,
+      restingSince: finite(reading.restingSince),
     };
     if (!result) {
       provider.error = failure ?? { code: 'failed', detail: null };
@@ -110,7 +137,7 @@ export const buildForecast = ({ readings, selectedModels = {}, now }) => {
     }
 
     const add = (key, label, model, window) => {
-      const length = weeklyWindowLength(label, window);
+      const length = weeklyWindowLength(label, window) ?? (short ? shortWindowLength(label, window) : null);
       if (length === null) return;
       provider.windows.push({ key, label, model, ...forecastWindow(window, sampledAt, length) });
     };

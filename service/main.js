@@ -10,6 +10,10 @@
 // has a budget below that: a provider that does not answer in time is
 // reported on its own, with its last good windows when there are any.
 //
+// When OpenCode runs Claude Agent on several Claude logins, the accounts
+// OpenChamber does not read follow its Claude reading, read from OpenCode's own
+// database without any token (`claude-agent.js`).
+//
 // It also keeps the extension's settings (`daten/einstellungen.json`), tells
 // waiting pages about changes, and notes the forecasts once an hour per window
 // (`daten/verlauf.jsonl`) so their accuracy can be checked later.
@@ -21,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { claudeAgentAccounts, listAccounts } from './claude-agent.js';
 import { buildForecast, weeklyWindowLength } from './forecast.js';
 import { normalizeSettings } from './settings.js';
 
@@ -225,9 +230,32 @@ const read = async () => {
     return { id, name, result: good?.result ?? null, sampledAt: good?.sampledAt ?? null, failure };
   }));
 
-  const forecast = buildForecast({ readings: readings.filter(Boolean), selectedModels, now: Date.now() });
+  let shown = readings.filter(Boolean);
+  if (ids.includes('claude')) shown = withClaudeAccounts(shown, await claudeAccounts());
+  const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
   void recordHistory(forecast);
   return forecast;
+};
+
+// ----- Claude Agent accounts -----
+
+/** OpenCode's Claude Agent accounts, or null with fewer than two; their trouble must not hide the other providers. */
+const claudeAccounts = async () => {
+  try {
+    return await claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames });
+  } catch {
+    return null;
+  }
+};
+
+/** OpenChamber's Claude reading with the account's name and state, the other accounts right after it. */
+const withClaudeAccounts = (readings, accounts) => {
+  if (!accounts) return readings;
+  const at = readings.findIndex((reading) => reading.id === 'claude');
+  const merged = [...readings];
+  if (at >= 0 && accounts.own) merged[at] = { ...merged[at], displayName: accounts.own.name, active: accounts.own.active };
+  merged.splice(at >= 0 ? at + 1 : merged.length, 0, ...accounts.readings);
+  return merged;
 };
 
 const rounded = (value) => (value === null ? null : Math.round(value * 10) / 10);
@@ -312,12 +340,17 @@ const answer = (refresh) => {
   return pending;
 };
 
-/** Providers for the settings page: configured ones the Usage section knows, which are shown, which report a weekly window. */
+/**
+ * Providers for the settings page: configured ones the Usage section knows,
+ * which are shown, which report a weekly window; and OpenCode's Claude Agent
+ * accounts with their names, when there are several.
+ */
 const providerChoices = async () => {
   const { origin, shownProviders } = await readOpenChamber();
   const configured = await configuredProviders(origin, LIST_TIMEOUT_MS);
   const chosen = settings.providers ?? shownProviders;
   return {
+    claudeAccounts: listAccounts(os.homedir(), settings.accountNames),
     following: settings.providers === null,
     providers: configured
       .filter((id) => PROVIDER_NAMES.has(id) || chosen?.includes(id))
@@ -380,11 +413,12 @@ const routes = {
     // One save after the other, so the file and the answer always agree.
     const saved = saving.then(async () => {
       await saveSettings(next);
-      const providersChanged = JSON.stringify(next.providers) !== JSON.stringify(settings.providers);
+      const readingChanged = JSON.stringify(next.providers) !== JSON.stringify(settings.providers)
+        || JSON.stringify(next.accountNames) !== JSON.stringify(settings.accountNames);
       settings = next;
       settingsVersion = Math.max(settingsVersion + 1, Date.now());
-      // The next reading must show the new choice, also within the refresh wait.
-      if (providersChanged) cached = null;
+      // The next reading must show the new choice or names, also within the refresh wait.
+      if (readingChanged) cached = null;
       for (const waiter of [...settingsWaiters]) waiter();
     });
     saving = saved.catch(() => {});

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildForecast, forecastWindow, MIN_ELAPSED_MS, WEEK_MS, weeklyWindowLength } from '../service/forecast.js';
+import {
+  buildForecast, FIVE_HOURS_MS, forecastWindow, MIN_ELAPSED_MS, minElapsedFor, shortWindowLength, WEEK_MS, weeklyWindowLength,
+} from '../service/forecast.js';
 
 const HOUR = 60 * 60 * 1000;
 const now = Date.UTC(2026, 10, 5, 11, 36);
@@ -161,5 +163,57 @@ describe('buildForecast', () => {
       ['claude', 'Claude', null],
       ['codex', 'Codex', { code: 'provider', detail: 'Request failed (429)' }],
     ]);
+  });
+
+  it('shows the five-hour window only where a reading asks for it', () => {
+    const { providers } = buildForecast({ readings: [fresh(claude), { ...fresh(claude), id: 'claude-agent:claude-2', short: true }], selectedModels: { claude: [], 'claude-agent:claude-2': ['Fable'] }, now });
+    assert.equal(providers[0].windows[0].key, 'window-7d');
+    assert.deepEqual(providers[1].windows.map((window) => window.key), ['window-5h', 'window-7d', 'model-Fable-7d']);
+    assert.equal(providers[1].windows[0].windowMs, FIVE_HOURS_MS);
+  });
+
+  it('takes a Claude Agent account\'s name, state and age', () => {
+    const own = { ...fresh(claude), displayName: 'Claude Ultra', active: false };
+    const other = { ...fresh(claude), id: 'claude-agent:claude-2', displayName: 'Claude Max', active: true, passive: true, restingSince: now - HOUR, short: true };
+    const { providers } = buildForecast({ readings: [own, other, fresh(claude)], now });
+    assert.deepEqual(providers.map((provider) => [provider.name, provider.active, provider.passive, provider.restingSince]), [
+      ['Claude Ultra', false, false, null],
+      ['Claude Max', true, true, now - HOUR],
+      ['Claude', null, false, null],
+    ]);
+  });
+});
+
+describe('five-hour windows', () => {
+  const five = (usedPercent, elapsedMinutes) => ({ usedPercent, windowSeconds: 18000, resetAt: now + FIVE_HOURS_MS - elapsedMinutes * 60 * 1000 });
+
+  it('knows a five-hour window by its length or label', () => {
+    assert.equal(shortWindowLength('5h', { windowSeconds: 18000 }), FIVE_HOURS_MS);
+    assert.equal(shortWindowLength('5h', {}), FIVE_HOURS_MS);
+    assert.equal(shortWindowLength('7d', { windowSeconds: 604800 }), null);
+    assert.equal(shortWindowLength('session', { windowSeconds: 3600 }), null);
+  });
+
+  it('projects after the window\'s first seventh, as a week after its first day', () => {
+    assert.equal(minElapsedFor(WEEK_MS), MIN_ELAPSED_MS);
+    assert.equal(minElapsedFor(FIVE_HOURS_MS), FIVE_HOURS_MS / 7);
+    const early = forecastWindow(five(10, 30), now, FIVE_HOURS_MS);
+    assert.equal(early.status, 'early');
+    assert.equal(early.forecastFrom, early.resetAt - FIVE_HOURS_MS + FIVE_HOURS_MS / 7);
+    const half = forecastWindow(five(30, 150), now, FIVE_HOURS_MS);
+    assert.equal(half.status, 'ok');
+    assert.equal(half.projectedPercent, 60);
+    const over = forecastWindow(five(60, 150), now, FIVE_HOURS_MS);
+    assert.equal(over.status, 'over');
+    // 60% in 150 minutes leaves 40% for 100 minutes.
+    assert.equal(over.exhaustAt, now + 100 * 60 * 1000);
+  });
+
+  it('shows a window that reset since the account\'s last reply as idle', () => {
+    const idle = forecastWindow({ usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true }, now, FIVE_HOURS_MS);
+    assert.equal(idle.status, 'idle');
+    assert.equal(idle.usedPercent, 0);
+    assert.equal(idle.projectedPercent, null);
+    assert.equal(idle.elapsedPercent, null);
   });
 });

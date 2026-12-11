@@ -12,13 +12,16 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { unified, writeOpenCodeDatabase } from './opencode-db.js';
+
 const SERVICE = fileURLToPath(new URL('../service/main.js', import.meta.url));
 const TOKEN = 'test-token';
+const HOUR = 60 * 60 * 1000;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const READ_BUDGET_MS = 1500;
 const REFRESH_MIN_MS = 300;
 const SETTINGS_WAIT_MS = 400;
-const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, providers: null };
+const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -342,5 +345,94 @@ describe('settings', () => {
     const chosen = await askJson('GET', '/providers');
     assert.equal(chosen.body.following, false);
     assert.deepEqual(chosen.body.providers.map((provider) => [provider.id, provider.selected]), [['claude', false], ['codex', false], ['opencode-go', true]]);
+    // Without several Claude Agent accounts in OpenCode's config there are none to name.
+    assert.deepEqual(chosen.body.claudeAccounts, []);
+  });
+});
+
+describe('Claude Agent accounts', () => {
+  const NAMES = { '~/.claude': 'Ultra', '~/.claude-2': 'Max' };
+  let config;
+  let database;
+  let replyAt;
+
+  before(async () => {
+    // Two logins, the second under an alias as after a change of name; no credentials anywhere.
+    await fs.mkdir(path.join(home, '.claude'), { recursive: true });
+    await fs.mkdir(path.join(home, '.claude-2'), { recursive: true });
+    await fs.symlink(path.join(home, '.claude-2'), path.join(home, '.claude-2b'));
+    config = path.join(home, '.config', 'opencode', 'opencode.json');
+    await fs.mkdir(path.dirname(config), { recursive: true });
+    await fs.writeFile(config, JSON.stringify({ providers: { 'claude-agent': { settings: { configDir: ['~/.claude', '~/.claude-2b'] } } } }));
+    database = path.join(home, '.local', 'share', 'opencode', 'opencode.db');
+    await fs.mkdir(path.dirname(database), { recursive: true });
+    const now = Date.now();
+    replyAt = now - HOUR;
+    const alias = path.join(home, '.claude-2b');
+    writeOpenCodeDatabase(database, {
+      storage: {
+        'last-account': alias,
+        'accounts/ses_max': alias,
+        [`sessions/ses_max:${alias}`]: { claudeSessionID: 'claude-m' },
+      },
+      replies: [
+        { id: 'r1', chat: 'ses_max', at: replyAt, windows: unified({ five: [0.4, now + 2 * HOUR], seven: [0.3, now + 3 * 24 * HOUR] }) },
+      ],
+    });
+  });
+
+  after(async () => {
+    await fs.rm(config, { force: true });
+  });
+
+  it('follows OpenChamber\'s Claude reading with the other accounts, named, and marks the one in use', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    const { status, body } = await refresh();
+    assert.equal(status, 200);
+    assert.deepEqual(body.providers.map((provider) => [provider.id, provider.name, provider.active]), [
+      ['claude', 'Claude Ultra', false],
+      ['claude-agent:claude-2', 'Claude Max', true],
+      ['codex', 'Codex', null],
+    ]);
+    const max = body.providers[1];
+    assert.deepEqual(max.windows.map((window) => [window.key, Math.round(window.usedPercent)]), [['window-5h', 40], ['window-7d', 30]]);
+    assert.equal(max.passive, true);
+    assert.equal(max.restingSince, replyAt);
+    // Projected as of now, so an account at rest slows down.
+    assert.ok(max.sampledAt >= replyAt + HOUR - 1000);
+  });
+
+  it('reads again at once when a name changes', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    await refresh();
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: { ...NAMES, '~/.claude-2': 'Arbeit' } });
+    const { body } = await askJson('GET', '/forecast');
+    assert.equal(body.providers[1].name, 'Claude Arbeit');
+  });
+
+  it('lists the accounts by their real folder for the settings page', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    const { body } = await askJson('GET', '/providers');
+    assert.deepEqual(body.claudeAccounts, [{ key: '~/.claude', name: 'Ultra' }, { key: '~/.claude-2', name: 'Max' }]);
+  });
+
+  it('says so when OpenCode\'s database cannot be read, and the other providers still show', async () => {
+    const moved = `${database}.weg`;
+    await fs.rename(database, moved);
+    try {
+      const { status, body } = await refresh();
+      assert.equal(status, 200);
+      const max = body.providers.find((provider) => provider.id === 'claude-agent:claude-2');
+      assert.deepEqual(max.error, { code: 'database', detail: null });
+      assert.deepEqual(body.providers.map((provider) => provider.id), ['claude', 'claude-agent:claude-2', 'codex']);
+    } finally {
+      await fs.rename(moved, database);
+    }
+  });
+
+  it('shows no further accounts while Claude is not shown', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, providers: ['codex'] });
+    const { body } = await refresh();
+    assert.deepEqual(body.providers.map((provider) => provider.id), ['codex']);
   });
 });

@@ -14,12 +14,30 @@ export const DEFAULT_SETTINGS = Object.freeze({
   dayMarks: true,
   /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
   providers: null,
+  /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
+  accountNames: Object.freeze({}),
 });
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const PROVIDERS_MAX = 64;
+/** A folder in the home folder (`~/…`) or an absolute path. */
+const ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
+export const ACCOUNT_NAME_MAX = 40;
+const ACCOUNT_NAMES_MAX = 16;
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
+
+const normalizeNames = (value) => {
+  const names = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return names;
+  for (const [key, name] of Object.entries(value)) {
+    if (Object.keys(names).length >= ACCOUNT_NAMES_MAX) break;
+    if (!ACCOUNT_KEY.test(key) || typeof name !== 'string') continue;
+    const trimmed = name.trim().slice(0, ACCOUNT_NAME_MAX).trim();
+    if (trimmed) names[key] = trimmed;
+  }
+  return names;
+};
 
 /**
  * Settings from untrusted JSON: the known keys with allowed values, defaults
@@ -35,5 +53,6 @@ export const normalizeSettings = (value) => {
     interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
     dayMarks: typeof source.dayMarks === 'boolean' ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
     providers,
+    accountNames: normalizeNames(source.accountNames),
   };
 };

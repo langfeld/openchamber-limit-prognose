@@ -12,6 +12,23 @@ Erweiterung für OpenChamber (ab 2.6.0). Sie zeigt im Arbeitsstatus-Panel rechts
 
 Das Tempo ist der Durchschnitt seit dem letzten Reset, Nächte und Pausen eingerechnet. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau. Fährst du mit der Maus über ein Limit, erscheint ein Hinweis mit den genauen Zahlen, mit Tagesmarken auch der laufende Tag und wie vielen Tagen Budget der Verbrauch entspricht. 🗘 im Kopf des Abschnitts lädt sofort neu.
 
+## Mehrere Claude-Konten
+
+OpenCode (ab 2.4) kann Claude Agent über mehrere Claude-Code-Anmeldungen führen, je eine in einem eigenen Ordner, und wechselt zum nächsten Konto, wenn eines sein Limit erreicht:
+
+```jsonc
+// ~/.config/opencode/opencode.json
+{ "providers": { "claude-agent": { "settings": { "configDir": ["~/.claude", "~/.claude-2"] } } } }
+```
+
+Die Nutzung von OpenChamber liest davon nur ein Konto (`~/.claude`). Steht Claude in der Auswahl, zeigt der Abschnitt die übrigen Konten direkt darunter:
+
+- **Woher die Werte kommen:** Jede Antwort von Claude Agent trägt die Limits ihres Kontos, und OpenCode legt sie in seiner Datenbank ab. Die Erweiterung liest von dort nur lesend die neueste Antwort je Konto. Anmeldedaten und Token fasst sie nicht an, und sie fragt bei Anthropic nichts selbst ab.
+- **5-Stunden-Limit:** Für diese Konten erscheint auch das 5-Stunden-Fenster, mit Prognose ab dem ersten Siebtel (43 Minuten).
+- **Ruhende Konten:** Ein Konto, über das gerade nichts läuft, verbraucht nichts. Sein letzter Stand bleibt deshalb bis zum Reset richtig, die Prognose rechnet mit der Pause. Ist der Stand älter als eine Viertelstunde, steht darüber, von wann er ist. Ein seither zurückgesetztes Fenster heißt „frei“.
+- **aktiv:** markiert das Konto, mit dem OpenCode neue Chats beginnt.
+- **Namen:** In den Einstellungen bekommt jedes Konto einen Namen, etwa „Ultra“ und „Max“. Ohne Namen steht der Ordner da.
+
 ## Installation
 
 Voraussetzung ist OpenChamber 2.6.0 oder neuer, als Desktop-App oder im Browser. Ab 2.7 folgt die Schrift der Erweiterung der von OpenChamber, mit 2.6 bleibt sie bei 100 %. Die gebauten Dateien liegen im Repo, ein Bauschritt ist nicht nötig.
@@ -27,6 +44,7 @@ Danach erscheint der Abschnitt „Limit-Prognose“ im Arbeitsstatus-Panel recht
 Das Icon der Erweiterung in der rechten Leiste öffnet ihre Einstellungen. Jede Änderung gilt sofort.
 
 - **Anbieter:** Anfangs dieselbe Auswahl wie im Abschnitt „Nutzung“. Sobald du hier etwas änderst, gilt die eigene Auswahl. „Auswahl aus ‚Nutzung‘ übernehmen“ stellt das zurück. Der Abschnitt zeigt nur Anbieter, die ein Wochenlimit melden.
+- **Claude-Konten:** Nur wenn OpenCode Claude Agent über mehrere Ordner führt. Je Konto ein Name, der hinter „Claude“ steht. Er gilt für den Ordner, auch wenn er unter einem anderen Namen (einer Verknüpfung) in der Liste steht.
 - **Leistenhöhe:** 4 px entspricht der Leiste unter „Kontext“.
 - **Tagesmarken:** schalten die Lücken für die Tage seit dem Reset ein oder aus. Ab Werk an.
 - **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.
@@ -40,6 +58,7 @@ Schrift und Abstände stellst du nicht hier ein, sie folgen OpenChamber. Die Sch
 | `package.json` | Manifest für OpenChamber, Bau- und Testbefehle |
 | `service/main.js` | Kleiner Dienst, den OpenChamber startet. Er liest Port und Auswahl aus `~/.config/openchamber/settings.json` und `preferences.json`, fragt die Nutzung bei OpenChamber selbst ab (`/api/quota/…`) und verwaltet die Einstellungen. |
 | `service/forecast.js` | Die Rechnung |
+| `service/claude-agent.js` | Weitere Claude-Konten: Ordner aus der Konfiguration von OpenCode, Limits aus dessen Datenbank (nur lesend, `node:sqlite`) |
 | `service/settings.js` | Die Einstellungen und ihre erlaubten Werte |
 | `src/` | Abschnitt (`status.js`, Leiste in `render.js`, Tagesmarken in `day-marks.js`) und Einstellungs-Panel (`panel.js`). `status/main.js` und `panel/main.js` werden daraus gebaut. |
 | `daten/einstellungen.json` | Deine Einstellungen. Legt der Dienst an, gehört nicht ins Repo. |
@@ -55,6 +74,7 @@ Zum Entwickeln einmal `npm install`. Nach einer Änderung an `src/`: `npm run bu
 - Im Kopf eines Abschnitts erlaubt OpenChamber Erweiterungen nur Text. Deshalb steht dort das Zeichen 🗘 statt des Icons aus „Nutzung“.
 - Ist in OpenChamber ein Passwort für die Oberfläche gesetzt, verlangt OpenChamber eine Anmeldung, und der Dienst bekommt keine Werte.
 - Jede Abfrage geht bis zum Anbieter durch. Der Dienst hält Antworten deshalb 5 Minuten vor und lädt auf 🗘 höchstens alle 30 Sekunden neu.
+- Weitere Claude-Konten liest die Erweiterung aus der Datenbank von OpenCode (`~/.local/share/opencode/opencode.db`) und dem Speicher seines Claude-Agent-Plugins. Beides ist OpenCodes eigenes Format, keine Schnittstelle. Ändert ein Update es, steht bei diesen Konten „Datenbank von OpenCode nicht lesbar“, bis die Erweiterung angepasst ist. Werte gibt es nur aus Antworten der letzten 8 Tage. Nutzung außerhalb von OpenCode, etwa auf claude.ai, zeigt erst die nächste Antwort über OpenCode.
 - Die Prognose rechnet linear: Verbrauch geteilt durch verstrichene Zeit. Eine ähnliche Prognose hat OpenChamber im August 2026 wegen schlechter Treffer nicht wieder aufgenommen (#2942). Der Verlauf in `daten/` soll zeigen, wie gut diese hier bei dir trifft.
 
 ## Entfernen

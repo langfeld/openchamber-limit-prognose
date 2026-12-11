@@ -4,28 +4,44 @@ import { describe, it } from 'node:test';
 import { BAR_HEIGHTS, DEFAULT_SETTINGS, INTERVALS, normalizeSettings } from '../service/settings.js';
 
 describe('normalizeSettings', () => {
-  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice', () => {
-    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, providers: null });
+  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, no names', () => {
+    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} });
     assert.deepEqual(normalizeSettings('nonsense'), normalizeSettings(undefined));
     assert.deepEqual(normalizeSettings([]), { ...DEFAULT_SETTINGS });
   });
 
   it('keeps allowed values and replaces the others with defaults', () => {
     assert.deepEqual(
-      normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'] }),
-      { barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'] },
+      normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' } }),
+      { barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' } },
     );
     assert.deepEqual(
-      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', providers: 'claude' }),
-      { barHeight: 4, interval: 10, dayMarks: true, providers: null },
+      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', providers: 'claude', accountNames: ['Ultra'] }),
+      { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} },
     );
   });
 
   it('drops the text size of version 1.1, which now follows OpenChamber', () => {
     assert.deepEqual(
       normalizeSettings({ textSize: 110, barHeight: 4, interval: 10, dayMarks: true, providers: null }),
-      { barHeight: 4, interval: 10, dayMarks: true, providers: null },
+      { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} },
     );
+  });
+
+  it('cleans the names of Claude Agent accounts', () => {
+    const { accountNames } = normalizeSettings({
+      accountNames: {
+        '~/.claude': '  Ultra ',
+        '/opt/claude': 'Arbeit',
+        '~/.claude-2': 'x'.repeat(60),
+        '~/.claude-3': '   ',
+        'relative/path': 'Nein',
+        '~/.claude-4': 7,
+      },
+    });
+    assert.deepEqual(accountNames, { '~/.claude': 'Ultra', '/opt/claude': 'Arbeit', '~/.claude-2': 'x'.repeat(40) });
+    const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`~/.claude-${i}`, `K${i}`]));
+    assert.equal(Object.keys(normalizeSettings({ accountNames: many }).accountNames).length, 16);
   });
 
   it('cleans the provider list', () => {

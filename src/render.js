@@ -6,11 +6,16 @@
 // would stand now. A fill left of the mark means the limit lasts. Optional
 // gaps split it into the days since the reset (`day-marks.js`).
 
-import { dayFractions, dayMaskImage, dayProgress } from './day-marks.js';
+import { DAY_MS, dayFractions, dayMaskImage, dayProgress } from './day-marks.js';
 import { formatDuration, formatMoment, formatPercent, formatReset, formatStamp } from './format.js';
 import { PROVIDER_LOGOS } from './logos.js';
 
 const STATUS_TONE = { ok: 'success', tight: 'warning', over: 'error', exhausted: 'error' };
+/** An account's values older than this say when its newest reply came. */
+const RESTING_NOTE_MS = 15 * 60 * 1000;
+
+// Further Claude Agent accounts (`claude-agent:…`) carry the Claude mark too.
+const logoFor = (id) => PROVIDER_LOGOS[id] ?? (id.startsWith('claude-agent:') ? PROVIDER_LOGOS.claude : undefined);
 
 // OpenChamber's `refresh` icon (Remix Icon `refresh-line`).
 const REFRESH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.46257 4.43262C7.21556 2.91688 9.5007 2 12 2C17.5228 2 22 6.47715 22 12C22 14.1361 21.3302 16.1158 20.1892 17.7406L17 12H20C20 7.58172 16.4183 4 12 4C9.84982 4 7.89777 4.84827 6.46023 6.22842L5.46257 4.43262ZM18.5374 19.5674C16.7844 21.0831 14.4993 22 12 22C6.47715 22 2 17.5228 2 12C2 9.86386 2.66979 7.88416 3.8108 6.25944L7 12H4C4 16.4183 7.58172 20 12 20C14.1502 20 16.1022 19.1517 17.5398 17.7716L18.5374 19.5674Z"/></svg>';
@@ -61,6 +66,8 @@ const caption = (window, now, messages) => {
     node.append(messages.early(formatMoment(window.forecastFrom, now, messages)));
   } else if (window.status === 'reset') {
     node.append(messages.reset);
+  } else if (window.status === 'idle') {
+    node.append(messages.idle);
   } else {
     node.append(messages.unknown);
   }
@@ -76,13 +83,15 @@ const dayLine = (window, messages) => {
   return messages.tooltip.day(progress.day, progress.days, budget);
 };
 
-const tooltip = (window, now, messages, dayMarks) => {
+const tooltip = (window, provider, now, messages, dayMarks) => {
   const text = messages.tooltip;
+  // Windows shorter than a day (five hours) have no days to count and say so in their own words.
+  const daily = window.windowMs >= DAY_MS;
   const reset = window.resetAt === null ? null : formatReset(window.resetAt, now, messages);
   const pace = window.elapsedPercent === null
     ? null
-    : text.pace(formatPercent(window.usedPercent), formatPercent(window.elapsedPercent));
-  const day = dayMarks ? dayLine(window, messages) : null;
+    : (daily ? text.pace : text.paceShort)(formatPercent(window.usedPercent), formatPercent(window.elapsedPercent));
+  const day = dayMarks && daily ? dayLine(window, messages) : null;
   const lines = [];
   if (window.status === 'ok' || window.status === 'tight') {
     lines.push(pace, day, text.projection(formatPercent(window.projectedPercent), reset));
@@ -92,15 +101,18 @@ const tooltip = (window, now, messages, dayMarks) => {
       formatDuration(window.resetAt - window.exhaustAt, messages),
     ));
   } else if (window.status === 'early') {
-    lines.push(pace, day, text.early(formatMoment(window.forecastFrom, now, messages)));
+    lines.push(pace, day, (daily ? text.early : text.earlyShort)(formatMoment(window.forecastFrom, now, messages)));
   } else if (window.status === 'exhausted') {
     lines.push(text.exhausted, reset === null ? null : text.resetAt(reset));
   } else if (window.status === 'reset') {
     lines.push(text.reset);
+  } else if (window.status === 'idle') {
+    lines.push(text.idle);
   } else {
     lines.push(text.unknown);
   }
   if (pace && window.status !== 'exhausted') lines.push(text.mark);
+  if (provider.passive && provider.restingSince !== null) lines.push(text.passive(formatStamp(provider.restingSince, now, messages)));
   return lines.filter(Boolean).join('\n');
 };
 
@@ -136,7 +148,7 @@ const bar = (window, dayMarks) => {
   return node;
 };
 
-const renderWindow = (window, now, messages, dayMarks) => {
+const renderWindow = (window, provider, now, messages, dayMarks) => {
   const valueTone = window.status === 'tight' || window.status === 'over' || window.status === 'exhausted'
     ? STATUS_TONE[window.status]
     : window.status !== 'ok' && window.usedPercent !== null && window.usedPercent >= 50
@@ -160,8 +172,22 @@ const renderWindow = (window, now, messages, dayMarks) => {
     value,
   );
   const node = el('div', 'lp-window', row, bar(window, dayMarks), caption(window, now, messages));
-  node.title = tooltip(window, now, messages, dayMarks);
+  node.title = tooltip(window, provider, now, messages, dayMarks);
   return node;
+};
+
+/** Logo and name, and for one of several Claude Agent accounts whether new chats start on it. */
+const providerHead = (provider, messages) => {
+  const logo = el('span', 'lp-logo');
+  const svg = logoFor(provider.id);
+  if (svg) logo.innerHTML = svg;
+  const head = el('div', 'lp-provider', logo, el('span', 'lp-provider-name', provider.name));
+  if (provider.active === true) {
+    const badge = el('span', 'lp-badge', messages.active);
+    badge.title = messages.activeHint;
+    head.append(badge);
+  }
+  return head;
 };
 
 const reason = (failure, messages) => {
@@ -186,10 +212,7 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
   }
   if (data.providers.length === 0) root.append(el('p', 'lp-note', messages.none));
   for (const provider of data.providers) {
-    const logo = el('span', 'lp-logo');
-    const svg = PROVIDER_LOGOS[provider.id];
-    if (svg) logo.innerHTML = svg;
-    root.append(el('div', 'lp-provider', logo, el('span', 'lp-provider-name', provider.name)));
+    root.append(providerHead(provider, messages));
     if (provider.error) {
       root.append(el('p', 'lp-note', messages.unavailable(reason(provider.error, messages))));
       continue;
@@ -199,7 +222,10 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
       note.title = reason(provider.stale, messages);
       root.append(note);
     }
-    for (const window of provider.windows) root.append(renderWindow(window, now, messages, dayMarks));
+    if (provider.passive && provider.restingSince !== null && now - provider.restingSince > RESTING_NOTE_MS) {
+      root.append(el('p', 'lp-note', messages.resting(formatStamp(provider.restingSince, now, messages))));
+    }
+    for (const window of provider.windows) root.append(renderWindow(window, provider, now, messages, dayMarks));
   }
   const foot = el('p', 'lp-foot', messages.updated(formatStamp(data.fetchedAt, now, messages)));
   if (problem) {

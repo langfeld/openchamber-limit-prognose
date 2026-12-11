@@ -29,6 +29,7 @@ body {
 .lp-logo { display: inline-flex; flex: none; width: ${space(0.875)}; height: ${space(0.875)}; color: var(--oc-fg, CanvasText); }
 .lp-logo svg { width: 100%; height: 100%; }
 .lp-provider-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--oc-fg, CanvasText); }
+.lp-badge { flex: none; padding: 0 ${space(0.375)}; border-radius: 999px; font-size: 0.625rem; line-height: 1.6; color: var(--oc-success-text, #3a3); background: color-mix(in srgb, var(--oc-success, #3a3) 16%, transparent); }
 .lp-window { padding: ${space(0.125)} 0 ${space(0.5625)}; }
 .lp-row { display: flex; align-items: baseline; gap: ${space(0.5)}; }
 .lp-label { display: flex; flex: 1; min-width: 0; align-items: baseline; gap: ${space(0.375)}; }

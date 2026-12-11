@@ -14,6 +14,7 @@ import { BASE_FONT_PX, barGeometry } from './text-scale.js';
 // Made-up reset times and usage, not anyone's account.
 const CLAUDE_RESET = new Date('2026-11-09T18:00:00+01:00').getTime(); // Mo., 9. Nov., 18:00
 const CODEX_RESET = new Date('2026-11-08T08:30:00+01:00').getTime(); // So., 8. Nov., 8:30
+const SECOND_RESET = new Date('2026-11-10T08:00:00+01:00').getTime(); // Di., 10. Nov., 8:00
 
 const weekly = (label, usedPercent, resetAt, windowSeconds = 604800) => ({ [label]: { usedPercent, resetAt, windowSeconds } });
 
@@ -26,8 +27,43 @@ const codex = (used) => ({
   usage: { windows: { ...weekly('5h', 12, CODEX_RESET, 18000), ...weekly('weekly', used, CODEX_RESET) } },
 });
 const reading = (result, sampledAt, failure = null) => ({ id: result.providerId, name: result.providerName, result, sampledAt, failure });
+/** A further Claude Agent account as the service reads it from OpenCode's database. */
+const secondAccount = (now, windows, restingMinutes, active) => ({
+  id: 'claude-agent:claude-2', name: 'Claude Max', sampledAt: now, failure: null,
+  result: { providerName: 'Claude Max', usage: { windows } },
+  short: true, passive: true, active, restingSince: now - restingMinutes * 60 * 1000,
+});
 
 const SCENARIOS = [
+  {
+    title: 'Zwei Claude-Konten: Ultra leer, Max aktiv',
+    now: new Date('2026-11-05T12:36:00+01:00').getTime(),
+    state: (now) => ({
+      data: buildForecast({
+        readings: [
+          { ...reading(claude(100, 64), now), displayName: 'Claude Ultra', active: false },
+          secondAccount(now, { ...weekly('5h', 38, now + 3 * 60 * 60 * 1000, 18000), ...weekly('7d', 22, SECOND_RESET) }, 2, true),
+          reading(codex(52), now),
+        ],
+        selectedModels: { claude: ['Fable'] },
+        now,
+      }),
+    }),
+  },
+  {
+    title: 'Zwei Claude-Konten: Max ruht',
+    now: new Date('2026-11-05T12:36:00+01:00').getTime(),
+    state: (now) => ({
+      data: buildForecast({
+        readings: [
+          { ...reading(claude(41, 30), now), displayName: 'Claude Ultra', active: true },
+          secondAccount(now, { '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true }, ...weekly('7d', 22, SECOND_RESET) }, 26 * 60, false),
+        ],
+        selectedModels: { claude: ['Fable'] },
+        now,
+      }),
+    }),
+  },
   {
     title: 'Mitte der Woche: Donnerstag, 5. Nov., 12:36',
     now: new Date('2026-11-05T12:36:00+01:00').getTime(),

@@ -1882,6 +1882,54 @@ ${GUEST_UI_LOOK_CSS}`;
     };
   };
 
+  // node_modules/@openchamber/sdk/dist/ui/field.js
+  var mountTextField = (root2, initial) => {
+    ensureStyle(UI_CSS);
+    let props = initial;
+    const field2 = el("label", "oc-sdk oc-sdk-field");
+    const caption = el("span", "oc-sdk-field-label");
+    const input = props.multiline ? el("textarea", "oc-sdk-input") : el("input", "oc-sdk-input");
+    const note2 = el("span", "oc-sdk-field-note");
+    field2.append(caption, input, note2);
+    root2.append(field2);
+    const paint = () => {
+      setText(caption, props.label);
+      caption.hidden = !props.label;
+      if (input instanceof HTMLInputElement) {
+        input.type = props.password ? "password" : "text";
+      } else {
+        input.rows = props.rows ?? 3;
+      }
+      if (input.value !== props.value) {
+        input.value = props.value;
+      }
+      input.disabled = Boolean(props.disabled);
+      setAttr(input, "placeholder", props.placeholder);
+      input.dataset.mono = props.mono ? "true" : "false";
+      const invalid = Boolean(props.error);
+      field2.dataset.invalid = invalid ? "true" : "false";
+      input.setAttribute("aria-invalid", invalid ? "true" : "false");
+      const text = props.error ?? props.helper ?? "";
+      setText(note2, text);
+      note2.hidden = text === "";
+    };
+    const onInput = () => {
+      props.onChange(input.value);
+    };
+    input.addEventListener("input", onInput);
+    paint();
+    return {
+      update: (next) => {
+        props = { ...props, ...next };
+        paint();
+      },
+      dispose: () => {
+        input.removeEventListener("input", onInput);
+        field2.remove();
+      }
+    };
+  };
+
   // node_modules/@openchamber/sdk/dist/ui/icons.js
   var SVG_NS = "http://www.w3.org/2000/svg";
   var ICON_PATH = {
@@ -2230,11 +2278,27 @@ ${GUEST_UI_LOOK_CSS}`;
     /** Gaps in the bar where each day since the reset ends. */
     dayMarks: true,
     /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
-    providers: null
+    providers: null,
+    /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
+    accountNames: Object.freeze({})
   });
   var PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
   var PROVIDERS_MAX = 64;
+  var ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
+  var ACCOUNT_NAME_MAX = 40;
+  var ACCOUNT_NAMES_MAX = 16;
   var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+  var normalizeNames = (value) => {
+    const names = {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) return names;
+    for (const [key, name] of Object.entries(value)) {
+      if (Object.keys(names).length >= ACCOUNT_NAMES_MAX) break;
+      if (!ACCOUNT_KEY.test(key) || typeof name !== "string") continue;
+      const trimmed = name.trim().slice(0, ACCOUNT_NAME_MAX).trim();
+      if (trimmed) names[key] = trimmed;
+    }
+    return names;
+  };
   var normalizeSettings = (value) => {
     const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
     const providers = Array.isArray(source.providers) ? [...new Set(source.providers.filter((id) => typeof id === "string" && PROVIDER_ID.test(id)))].slice(0, PROVIDERS_MAX) : null;
@@ -2242,7 +2306,8 @@ ${GUEST_UI_LOOK_CSS}`;
       barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
       interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
       dayMarks: typeof source.dayMarks === "boolean" ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
-      providers
+      providers,
+      accountNames: normalizeNames(source.accountNames)
     };
   };
 
@@ -2252,7 +2317,11 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "de",
     loading: "Lade Nutzungswerte \u2026",
     none: "Keiner deiner Anbieter meldet ein 7-Tage-Limit.",
-    windows: { "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
+    windows: { "5h": "5-Stunden-Limit", "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
+    active: "aktiv",
+    activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
+    idle: "frei, seit dem Reset unbenutzt",
+    resting: (time) => `Stand der letzten Antwort \xFCber dieses Konto: ${time}`,
     today: "heute",
     tomorrow: "morgen",
     ok: "reicht",
@@ -2278,21 +2347,27 @@ ${GUEST_UI_LOOK_CSS}`;
     },
     tooltip: {
       pace: (used, elapsed) => `${used} verbraucht, ${elapsed} der Woche sind vorbei.`,
+      paceShort: (used, elapsed) => `${used} verbraucht, ${elapsed} der f\xFCnf Stunden sind vorbei.`,
       projection: (projected, reset) => `Im selben Tempo sind es ${projected} beim Reset (${reset}).`,
       runsOut: (when, gap) => `Im selben Tempo ist das Limit ab ${when} leer, ${gap} vor dem Reset.`,
       early: (when) => `Die Prognose beginnt ${when}, einen Tag nach dem Reset. Vorher sagt das Tempo zu wenig \xFCber die Woche.`,
+      earlyShort: (when) => `Die Prognose beginnt ${when}. Vorher sagt das Tempo zu wenig \xFCber die f\xFCnf Stunden.`,
       exhausted: "Das Limit ist aufgebraucht.",
       resetAt: (reset) => `Reset: ${reset}.`,
       reset: "Die Woche hat neu begonnen. Die n\xE4chste Abfrage zeigt die neuen Werte.",
+      idle: "Seit dem Reset kam keine Antwort \xFCber dieses Konto. Das neue Fenster beginnt mit der n\xE4chsten Anfrage.",
       unknown: "OpenChamber meldet f\xFCr dieses Limit keinen Anteil oder keinen Reset-Zeitpunkt.",
       mark: "Der Strich zeigt, wie viel bei gleichm\xE4\xDFiger Nutzung bis jetzt dran w\xE4re.",
-      day: (day, days, budget) => `Tag ${day} von ${days}; verbraucht ist das Budget von ${budget} Tagen.`
+      day: (day, days, budget) => `Tag ${day} von ${days}; verbraucht ist das Budget von ${budget} Tagen.`,
+      passive: (time) => `Aus der letzten Antwort \xFCber dieses Konto in OpenCode (${time}). Nutzung au\xDFerhalb von OpenCode zeigt erst die n\xE4chste Antwort.`
     },
     reasons: {
       timeout: "keine Antwort in 15 Sekunden",
       unreachable: "OpenChamber antwortet nicht",
       denied: "OpenChamber verlangt eine Anmeldung",
       provider: "Fehler beim Anbieter",
+      database: "die Datenbank von OpenCode ist nicht lesbar",
+      unused: "in den letzten 8 Tagen keine Antwort \xFCber dieses Konto",
       failed: "unbekannter Fehler"
     },
     errors: {
@@ -2312,6 +2387,9 @@ ${GUEST_UI_LOOK_CSS}`;
       followUsage: "Auswahl aus \u201ENutzung\u201C \xFCbernehmen",
       noWeekly: "meldet kein 7-Tage-Limit",
       providersUnavailable: (reason2) => `Anbieter nicht abrufbar: ${reason2}`,
+      accounts: "Claude-Konten",
+      accountsHint: "OpenCode f\xFChrt Claude \xFCber diese Ordner und wechselt, wenn ein Konto sein Limit erreicht. Ein Name steht hinter \u201EClaude\u201C, ohne Namen der Ordner.",
+      accountPlaceholder: "Name, etwa Max",
       display: "Darstellung",
       barHeight: "Leistenh\xF6he",
       barHeightOption: (px) => px === 4 ? `${px} px, wie \u201EKontext\u201C` : `${px} px`,
@@ -2337,7 +2415,11 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "en",
     loading: "Loading usage \u2026",
     none: "None of your providers reports a 7-day limit.",
-    windows: { "7d": "7-Day Limit", weekly: "Weekly" },
+    windows: { "5h": "5-Hour Limit", "7d": "7-Day Limit", weekly: "Weekly" },
+    active: "active",
+    activeHint: "New requests from OpenCode run on this account right now.",
+    idle: "free, unused since the reset",
+    resting: (time) => `As of this account's last reply: ${time}`,
     today: "today",
     tomorrow: "tomorrow",
     ok: "lasts",
@@ -2362,21 +2444,27 @@ ${GUEST_UI_LOOK_CSS}`;
     },
     tooltip: {
       pace: (used, elapsed) => `${used} used, ${elapsed} of the week has passed.`,
+      paceShort: (used, elapsed) => `${used} used, ${elapsed} of the five hours have passed.`,
       projection: (projected, reset) => `At this pace it reaches ${projected} at the reset (${reset}).`,
       runsOut: (when, gap) => `At this pace the limit runs out ${when}, ${gap} before the reset.`,
       early: (when) => `The forecast starts ${when}, one day after the reset. Before that the pace says too little about the week.`,
+      earlyShort: (when) => `The forecast starts ${when}. Before that the pace says too little about the five hours.`,
       exhausted: "The limit is used up.",
       resetAt: (reset) => `Reset: ${reset}.`,
       reset: "A new week has begun. The next reading shows its values.",
+      idle: "No reply came through this account since the reset. The new window begins with its next request.",
       unknown: "OpenChamber reports no share or no reset time for this limit.",
       mark: "The mark shows how much an even pace would have used by now.",
-      day: (day, days, budget) => `Day ${day} of ${days}; the use equals ${budget} days of budget.`
+      day: (day, days, budget) => `Day ${day} of ${days}; the use equals ${budget} days of budget.`,
+      passive: (time) => `From this account's last reply in OpenCode (${time}). Use outside OpenCode shows with its next reply.`
     },
     reasons: {
       timeout: "no answer within 15 seconds",
       unreachable: "OpenChamber does not answer",
       denied: "OpenChamber asks for a sign-in",
       provider: "provider error",
+      database: "OpenCode's database cannot be read",
+      unused: "no reply through this account in the last 8 days",
       failed: "unknown error"
     },
     errors: {
@@ -2396,6 +2484,9 @@ ${GUEST_UI_LOOK_CSS}`;
       followUsage: "Use the choice from Usage",
       noWeekly: "reports no 7-day limit",
       providersUnavailable: (reason2) => `Providers unavailable: ${reason2}`,
+      accounts: "Claude accounts",
+      accountsHint: 'OpenCode runs Claude on these folders and moves on when an account hits its limit. A name follows "Claude"; without one, the folder does.',
+      accountPlaceholder: "Name, such as Max",
       display: "Display",
       barHeight: "Bar height",
       barHeightOption: (px) => px === 4 ? `${px} px, like Context` : `${px} px`,
@@ -2431,6 +2522,7 @@ ${GUEST_UI_LOOK_CSS}`;
 
   // src/panel.js
   var SETTINGS_RETRY_MS = 5 * 1e3;
+  var NAME_SAVE_MS = 700;
   var STYLE = `
 :root { color-scheme: light dark; }
 html, body { margin: 0; padding: 0; background: transparent; }
@@ -2455,6 +2547,8 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
   var note = null;
   var booted = false;
   var handles = [];
+  var pendingNames = null;
+  var nameTimer = null;
   var request = async (method, path, body, query) => {
     const result = await host.serviceRequest({
       method,
@@ -2492,6 +2586,28 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
     }
     if ("providers" in patch) await loadProviders();
     render();
+  };
+  var typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
+  var saveNames = async () => {
+    const accountNames = pendingNames;
+    pendingNames = null;
+    try {
+      accept(await request("PUT", "/settings", { ...settings, accountNames }));
+      note = null;
+      if (!typing()) render();
+    } catch {
+      note = messages.panel.saveFailed;
+      render();
+    }
+  };
+  var queueName = (key, value) => {
+    const names = { ...pendingNames ?? settings.accountNames };
+    const name = value.trim().slice(0, ACCOUNT_NAME_MAX);
+    if (name) names[key] = name;
+    else delete names[key];
+    pendingNames = names;
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => void saveNames(), NAME_SAVE_MS);
   };
   var toggleProvider = (id, checked) => {
     const selected = new Set((choices?.providers ?? []).filter((provider) => provider.selected).map((provider) => provider.id));
@@ -2546,6 +2662,22 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       else mount(providers, mountButton, { label: text.followUsage, variant: "outline", size: "sm", onClick: () => void save({ providers: null }) });
     }
     panel.append(providers);
+    const accounts = choices?.claudeAccounts ?? [];
+    if (accounts.length > 1) {
+      const names = pendingNames ?? settings.accountNames;
+      const section = document.createElement("section");
+      section.className = "lp-group";
+      section.append(heading("h2", text.accounts), muted2(text.accountsHint));
+      for (const account of accounts) {
+        mount(section, mountTextField, {
+          label: account.key,
+          value: names[account.key] ?? "",
+          placeholder: text.accountPlaceholder,
+          onChange: (value) => queueName(account.key, value)
+        });
+      }
+      panel.append(section);
+    }
     const display = document.createElement("section");
     display.className = "lp-group";
     display.append(heading("h2", text.display));
@@ -2591,7 +2723,7 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       try {
         if (accept(await request("GET", "/settings/wait", void 0, { since: String(version) }))) {
           await loadProviders();
-          render();
+          if (!typing()) render();
         }
       } catch {
         await new Promise((resolve) => setTimeout(resolve, SETTINGS_RETRY_MS));

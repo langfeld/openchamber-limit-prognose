@@ -181,7 +181,8 @@ const applySettings = (version, next) => {
   settings = normalizeSettings(next);
   applyScale();
   if (!started) return;
-  if (JSON.stringify(previous.providers) !== JSON.stringify(settings.providers)) {
+  if (JSON.stringify(previous.providers) !== JSON.stringify(settings.providers)
+    || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames)) {
     void load(true);
     return;
   }
