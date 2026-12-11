@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import { BAR_HEIGHTS, DEFAULT_SETTINGS, INTERVALS, normalizeSettings } from '../service/settings.js';
 
 describe('normalizeSettings', () => {
-  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, no names', () => {
-    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} });
+  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, every account visible', () => {
+    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {}, hiddenAccounts: [] });
     assert.deepEqual(normalizeSettings('nonsense'), normalizeSettings(undefined));
     assert.deepEqual(normalizeSettings([]), { ...DEFAULT_SETTINGS });
   });
@@ -13,18 +13,18 @@ describe('normalizeSettings', () => {
   it('keeps allowed values and replaces the others with defaults', () => {
     assert.deepEqual(
       normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' } }),
-      { barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' } },
+      { barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' }, hiddenAccounts: [] },
     );
     assert.deepEqual(
-      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', providers: 'claude', accountNames: ['Ultra'] }),
-      { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} },
+      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', providers: 'claude', accountNames: ['Ultra'], hiddenAccounts: 'all' }),
+      DEFAULT_SETTINGS,
     );
   });
 
   it('drops the text size of version 1.1, which now follows OpenChamber', () => {
     assert.deepEqual(
       normalizeSettings({ textSize: 110, barHeight: 4, interval: 10, dayMarks: true, providers: null }),
-      { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} },
+      DEFAULT_SETTINGS,
     );
   });
 
@@ -42,6 +42,11 @@ describe('normalizeSettings', () => {
     assert.deepEqual(accountNames, { '~/.claude': 'Ultra', '/opt/claude': 'Arbeit', '~/.claude-2': 'x'.repeat(40) });
     const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`~/.claude-${i}`, `K${i}`]));
     assert.equal(Object.keys(normalizeSettings({ accountNames: many }).accountNames).length, 16);
+  });
+
+  it('keeps only distinct account folders in the hidden list', () => {
+    const hiddenAccounts = ['~/.claude-2', 'Max', '~/.claude-2', 7, null, '/opt/claude', '~/bad\0path'];
+    assert.deepEqual(normalizeSettings({ hiddenAccounts }).hiddenAccounts, ['~/.claude-2', '/opt/claude']);
   });
 
   it('cleans the provider list', () => {

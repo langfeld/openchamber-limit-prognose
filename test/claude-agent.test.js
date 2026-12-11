@@ -141,10 +141,11 @@ describe('claudeAgentAccounts', () => {
   it('names OpenChamber\'s account and reads the others, the one new chats start on marked', async () => {
     writeConfig(['~/.claude', '~/.claude-2b']);
     const accounts = await claudeAgentAccounts({ home, now, names, database });
-    assert.deepEqual(accounts.own, { name: 'Claude Ultra', active: false });
+    assert.deepEqual(accounts.own, { key: '~/.claude', name: 'Claude Ultra', active: false });
     assert.equal(accounts.readings.length, 1);
     const [reading] = accounts.readings;
     assert.equal(reading.id, 'claude-agent:claude-2');
+    assert.equal(reading.accountKey, '~/.claude-2');
     assert.equal(reading.name, 'Claude Max');
     assert.equal(reading.active, true);
     assert.equal(reading.short, true);

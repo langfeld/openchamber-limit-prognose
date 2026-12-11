@@ -244,7 +244,7 @@ export const listAccounts = (home, names = {}, files) => {
 };
 
 /**
- * Null with fewer than two Claude Agent accounts. Otherwise `own`, the name
+ * Null with fewer than two Claude Agent accounts. Otherwise `own`, the key, name
  * and state for OpenChamber's own Claude reading when its folder (`~/.claude`)
  * is one of them, and `readings` for the others in the config's order, read
  * from OpenCode's database as of `now`: `short` asks for their 5-hour window
@@ -263,7 +263,7 @@ export const claudeAgentAccounts = async ({ home, now, names = {}, files, databa
   const own = folders.find((folder) => folder.real === homeClaude);
   const used = new Set();
   return {
-    own: own ? { name: displayName(own, names, true), active: own.real === active } : null,
+    own: own ? { key: own.key, name: displayName(own, names, true), active: own.real === active } : null,
     readings: others.map((folder) => {
       let id = `claude-agent:${slug(folder.key)}`;
       while (used.has(id)) id += '-';
@@ -275,6 +275,7 @@ export const claudeAgentAccounts = async ({ home, now, names = {}, files, databa
       else if (!newest) failure = { code: 'unused', detail: null };
       return {
         id,
+        accountKey: folder.key,
         name,
         result: newest ? { providerName: name, usage: { windows: toUsageWindows(newest.windows, now) } } : null,
         sampledAt: now,

@@ -22,6 +22,8 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
 .lp-muted { margin: 0; color: var(--oc-muted, GrayText); font-size: 0.8125rem; }
 .lp-group { display: flex; flex-direction: column; gap: 0.625rem; }
 .lp-group > .lp-muted { margin-top: -0.25rem; }
+.lp-account { display: grid; gap: 0.25rem; overflow-wrap: anywhere; }
+.lp-account > :last-child { padding-inline-start: 22px; }
 .lp-error { margin: 0; color: var(--oc-error-text, #d33); font-size: 0.8125rem; }
 .lp-legend { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: 0.375rem; color: var(--oc-muted, GrayText); font-size: 0.8125rem; }
 `;
@@ -35,7 +37,7 @@ document.head.append(style);
 let messages = messagesFor('de');
 let settings = normalizeSettings(null);
 let version = 0;
-/** `{ following, providers }` from the service, or `{ error }`. */
+/** `{ following, providers, claudeAccounts }` from the service, or `{ error }`. */
 let choices = null;
 let note = null;
 let booted = false;
@@ -75,7 +77,16 @@ const loadProviders = async () => {
   }
 };
 
-const save = async (patch) => {
+/** While a name is typed, redrawing would take the field's focus away. */
+const typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
+
+const save = async (patch = {}) => {
+  // A click right after typing saves the name and the new choice together.
+  if (pendingNames) {
+    clearTimeout(nameTimer);
+    patch = { ...patch, accountNames: pendingNames };
+    pendingNames = null;
+  }
   try {
     accept(await request('PUT', '/settings', { ...settings, ...patch }));
     note = null;
@@ -83,23 +94,7 @@ const save = async (patch) => {
     note = messages.panel.saveFailed;
   }
   if ('providers' in patch) await loadProviders();
-  render();
-};
-
-/** While a name is typed, redrawing would take the field's focus away. */
-const typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
-
-const saveNames = async () => {
-  const accountNames = pendingNames;
-  pendingNames = null;
-  try {
-    accept(await request('PUT', '/settings', { ...settings, accountNames }));
-    note = null;
-    if (!typing()) render();
-  } catch {
-    note = messages.panel.saveFailed;
-    render();
-  }
+  if (note || !typing()) render();
 };
 
 const queueName = (key, value) => {
@@ -109,7 +104,14 @@ const queueName = (key, value) => {
   else delete names[key];
   pendingNames = names;
   clearTimeout(nameTimer);
-  nameTimer = setTimeout(() => void saveNames(), NAME_SAVE_MS);
+  nameTimer = setTimeout(() => void save(), NAME_SAVE_MS);
+};
+
+const toggleAccount = (key, checked) => {
+  const hidden = new Set(settings.hiddenAccounts);
+  if (checked) hidden.delete(key);
+  else hidden.add(key);
+  void save({ hiddenAccounts: [...hidden] });
 };
 
 const toggleProvider = (id, checked) => {
@@ -138,7 +140,9 @@ const muted = (text, className = 'lp-muted') => {
 const mount = (parent, mountFn, props) => {
   const slot = document.createElement('div');
   parent.append(slot);
-  handles.push(mountFn(slot, props));
+  const handle = mountFn(slot, props);
+  handles.push(handle);
+  return handle;
 };
 
 const render = () => {
@@ -182,13 +186,25 @@ const render = () => {
     const section = document.createElement('section');
     section.className = 'lp-group';
     section.append(heading('h2', text.accounts), muted(text.accountsHint));
-    for (const account of accounts) {
-      mount(section, mountTextField, {
-        label: account.key,
-        value: names[account.key] ?? '',
-        placeholder: text.accountPlaceholder,
-        onChange: (value) => queueName(account.key, value),
+    for (const { key } of accounts) {
+      const group = document.createElement('div');
+      group.className = 'lp-account';
+      const label = (name) => name ? `Claude ${name}` : `Claude (${key})`;
+      const checkbox = mount(group, mountCheckbox, {
+        label: label(names[key]),
+        checked: !settings.hiddenAccounts.includes(key),
+        onChange: (checked) => toggleAccount(key, checked),
       });
+      mount(group, mountTextField, {
+        label: key,
+        value: names[key] ?? '',
+        placeholder: text.accountPlaceholder,
+        onChange: (value) => {
+          queueName(key, value);
+          checkbox.update({ label: label(pendingNames[key]) });
+        },
+      });
+      section.append(group);
     }
     panel.append(section);
   }

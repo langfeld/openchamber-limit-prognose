@@ -211,7 +211,7 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
     root.append(el('p', 'lp-note', loading ? messages.loading : (messages.errors[problem] ?? messages.errors.failed)));
     return root;
   }
-  if (data.providers.length === 0) root.append(el('p', 'lp-note', messages.none));
+  if (data.providers.length === 0) root.append(el('p', 'lp-note', data.allHidden ? messages.allHidden : messages.none));
   for (const provider of data.providers) {
     root.append(providerHead(provider, messages));
     if (provider.error) {

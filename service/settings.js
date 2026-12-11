@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   providers: null,
   /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
   accountNames: Object.freeze({}),
+  /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
+  hiddenAccounts: Object.freeze([]),
 });
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
@@ -23,15 +25,18 @@ const PROVIDERS_MAX = 64;
 /** A folder in the home folder (`~/…`) or an absolute path. */
 const ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
 export const ACCOUNT_NAME_MAX = 40;
-const ACCOUNT_NAMES_MAX = 16;
+const ACCOUNTS_MAX = 16;
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
+
+const uniqueIds = (values, pattern, max) =>
+  [...new Set(values.filter((id) => typeof id === 'string' && pattern.test(id)))].slice(0, max);
 
 const normalizeNames = (value) => {
   const names = {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) return names;
   for (const [key, name] of Object.entries(value)) {
-    if (Object.keys(names).length >= ACCOUNT_NAMES_MAX) break;
+    if (Object.keys(names).length >= ACCOUNTS_MAX) break;
     if (!ACCOUNT_KEY.test(key) || typeof name !== 'string') continue;
     const trimmed = name.trim().slice(0, ACCOUNT_NAME_MAX).trim();
     if (trimmed) names[key] = trimmed;
@@ -45,14 +50,12 @@ const normalizeNames = (value) => {
  */
 export const normalizeSettings = (value) => {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const providers = Array.isArray(source.providers)
-    ? [...new Set(source.providers.filter((id) => typeof id === 'string' && PROVIDER_ID.test(id)))].slice(0, PROVIDERS_MAX)
-    : null;
   return {
     barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
     interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
     dayMarks: typeof source.dayMarks === 'boolean' ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
-    providers,
+    providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
     accountNames: normalizeNames(source.accountNames),
+    hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : [],
   };
 };

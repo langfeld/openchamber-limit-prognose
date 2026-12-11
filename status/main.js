@@ -1786,19 +1786,22 @@ ${GUEST_UI_LOOK_CSS}`;
     /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
     providers: null,
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
-    accountNames: Object.freeze({})
+    accountNames: Object.freeze({}),
+    /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
+    hiddenAccounts: Object.freeze([])
   });
   var PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
   var PROVIDERS_MAX = 64;
   var ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
   var ACCOUNT_NAME_MAX = 40;
-  var ACCOUNT_NAMES_MAX = 16;
+  var ACCOUNTS_MAX = 16;
   var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+  var uniqueIds = (values, pattern, max) => [...new Set(values.filter((id) => typeof id === "string" && pattern.test(id)))].slice(0, max);
   var normalizeNames = (value) => {
     const names = {};
     if (!value || typeof value !== "object" || Array.isArray(value)) return names;
     for (const [key, name] of Object.entries(value)) {
-      if (Object.keys(names).length >= ACCOUNT_NAMES_MAX) break;
+      if (Object.keys(names).length >= ACCOUNTS_MAX) break;
       if (!ACCOUNT_KEY.test(key) || typeof name !== "string") continue;
       const trimmed = name.trim().slice(0, ACCOUNT_NAME_MAX).trim();
       if (trimmed) names[key] = trimmed;
@@ -1807,13 +1810,13 @@ ${GUEST_UI_LOOK_CSS}`;
   };
   var normalizeSettings = (value) => {
     const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-    const providers = Array.isArray(source.providers) ? [...new Set(source.providers.filter((id) => typeof id === "string" && PROVIDER_ID.test(id)))].slice(0, PROVIDERS_MAX) : null;
     return {
       barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
       interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
       dayMarks: typeof source.dayMarks === "boolean" ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
-      providers,
-      accountNames: normalizeNames(source.accountNames)
+      providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
+      accountNames: normalizeNames(source.accountNames),
+      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
     };
   };
 
@@ -1823,6 +1826,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "de",
     loading: "Lade Nutzungswerte \u2026",
     none: "Keiner deiner Anbieter meldet ein 7-Tage-Limit.",
+    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. Unter \u201EClaude-Konten\u201C kannst du sie wieder einblenden.",
     windows: { "5h": "5-Stunden-Limit", "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
     active: "aktiv",
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
@@ -1894,7 +1898,7 @@ ${GUEST_UI_LOOK_CSS}`;
       noWeekly: "meldet kein 7-Tage-Limit",
       providersUnavailable: (reason2) => `Anbieter nicht abrufbar: ${reason2}`,
       accounts: "Claude-Konten",
-      accountsHint: "OpenCode f\xFChrt Claude \xFCber diese Ordner und wechselt, wenn ein Konto sein Limit erreicht. Ein Name steht hinter \u201EClaude\u201C, ohne Namen der Ordner.",
+      accountsHint: "Ist \u201EClaude\u201C oben ausgew\xE4hlt, erscheinen hier angehakte Konten in der Prognose. OpenCode kann weiterhin alle Konten nutzen.",
       accountPlaceholder: "Name, etwa Max",
       display: "Darstellung",
       barHeight: "Leistenh\xF6he",
@@ -1921,6 +1925,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "en",
     loading: "Loading usage \u2026",
     none: "None of your providers reports a 7-day limit.",
+    allHidden: "All entries are hidden. Show them again under \u201CClaude accounts\u201D.",
     windows: { "5h": "5-Hour Limit", "7d": "7-Day Limit", weekly: "Weekly" },
     active: "active",
     activeHint: "New requests from OpenCode run on this account right now.",
@@ -1991,7 +1996,7 @@ ${GUEST_UI_LOOK_CSS}`;
       noWeekly: "reports no 7-day limit",
       providersUnavailable: (reason2) => `Providers unavailable: ${reason2}`,
       accounts: "Claude accounts",
-      accountsHint: 'OpenCode runs Claude on these folders and moves on when an account hits its limit. A name follows "Claude"; without one, the folder does.',
+      accountsHint: "When Claude is selected above, checked accounts appear in the forecast. OpenCode can still use all accounts.",
       accountPlaceholder: "Name, such as Max",
       display: "Display",
       barHeight: "Bar height",
@@ -2235,7 +2240,7 @@ ${GUEST_UI_LOOK_CSS}`;
       root2.append(el2("p", "lp-note", loading2 ? messages2.loading : messages2.errors[problem2] ?? messages2.errors.failed));
       return root2;
     }
-    if (data2.providers.length === 0) root2.append(el2("p", "lp-note", messages2.none));
+    if (data2.providers.length === 0) root2.append(el2("p", "lp-note", data2.allHidden ? messages2.allHidden : messages2.none));
     for (const provider of data2.providers) {
       root2.append(providerHead(provider, messages2));
       if (provider.error) {
@@ -2481,7 +2486,7 @@ body {
       failure = "service";
     }
     inFlight -= 1;
-    if (answer && (!data || answer.fetchedAt >= data.fetchedAt)) data = answer;
+    if (answer && (!data || answer.fetchedAt > data.fetchedAt || answer.fetchedAt === data.fetchedAt && seq > settled)) data = answer;
     if (seq > settled) {
       settled = seq;
       problem = failure;
@@ -2499,8 +2504,9 @@ body {
     settings = normalizeSettings(next);
     applyScale();
     if (!started) return;
-    if (JSON.stringify(previous.providers) !== JSON.stringify(settings.providers) || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames)) {
-      void load(true);
+    const readingChanged = JSON.stringify(previous.providers) !== JSON.stringify(settings.providers) || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames);
+    if (readingChanged || JSON.stringify(previous.hiddenAccounts) !== JSON.stringify(settings.hiddenAccounts)) {
+      void load(readingChanged);
       return;
     }
     if (previous.interval !== settings.interval) schedule();

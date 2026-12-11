@@ -21,7 +21,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const READ_BUDGET_MS = 1500;
 const REFRESH_MIN_MS = 300;
 const SETTINGS_WAIT_MS = 400;
-const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {} };
+const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {}, hiddenAccounts: [] };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -442,6 +442,40 @@ describe('Claude Agent accounts', () => {
     assert.deepEqual(body.claudeAccounts, [{ key: '~/.claude', name: 'Ultra' }, { key: '~/.claude-2', name: 'Max' }]);
   });
 
+  it('hides either account by real folder and restores it from the cache without changing the Usage choice', async () => {
+    const show = async (hiddenAccounts) => {
+      await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES, hiddenAccounts });
+      return (await askJson('GET', '/forecast')).body.providers;
+    };
+    const all = await show([]);
+    const before = hits.get('/api/quota/claude');
+    const withoutMax = await show(['~/.claude-2']);
+    assert.deepEqual(withoutMax.map(({ name, active }) => [name, active]), [['Claude Ultra', false], ['Codex', null]]);
+    const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'einstellungen.json'), 'utf8'));
+    assert.deepEqual(saved.hiddenAccounts, ['~/.claude-2']);
+    const { body: choices } = await askJson('GET', '/providers');
+    assert.equal(choices.following, true);
+    assert.deepEqual(choices.claudeAccounts.map(({ name }) => name), ['Ultra', 'Max']);
+    const withoutUltra = await show(['~/.claude']);
+    assert.deepEqual(withoutUltra.map(({ name, active }) => [name, active]), [['Claude Max', true], ['Codex', null]]);
+    assert.deepEqual(await show([]), all);
+    assert.equal(hits.get('/api/quota/claude'), before);
+  });
+
+  it('keeps an account hidden across a rename and distinguishes an empty selection from missing limits', async () => {
+    const settings = { ...DEFAULTS, providers: ['claude'], accountNames: NAMES, hiddenAccounts: ['~/.claude-2'] };
+    await askJson('PUT', '/settings', settings);
+    await askJson('GET', '/forecast');
+    settings.accountNames = { ...NAMES, '~/.claude-2': 'Ultra' };
+    await askJson('PUT', '/settings', settings);
+    const { body } = await askJson('GET', '/forecast');
+    assert.deepEqual(body.providers.map(({ id }) => id), ['claude']);
+    await askJson('PUT', '/settings', { ...settings, hiddenAccounts: ['~/.claude', '~/.claude-2'] });
+    const { body: empty } = await askJson('GET', '/forecast');
+    assert.deepEqual(empty.providers, []);
+    assert.equal(empty.allHidden, true);
+  });
+
   it('says so when OpenCode\'s database cannot be read, and the other providers still show', async () => {
     const moved = `${database}.weg`;
     await fs.rename(database, moved);
@@ -451,6 +485,9 @@ describe('Claude Agent accounts', () => {
       const max = body.providers.find((provider) => provider.id === 'claude-agent:claude-2');
       assert.deepEqual(max.error, { code: 'database', detail: null });
       assert.deepEqual(body.providers.map((provider) => provider.id), ['claude', 'claude-agent:claude-2', 'codex']);
+      await askJson('PUT', '/settings', { ...DEFAULTS, hiddenAccounts: ['~/.claude-2'] });
+      const { body: visible } = await askJson('GET', '/forecast');
+      assert.deepEqual(visible.providers.map((provider) => provider.id), ['claude', 'codex']);
     } finally {
       await fs.rename(moved, database);
     }

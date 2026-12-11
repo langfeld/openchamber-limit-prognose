@@ -161,8 +161,8 @@ const load = async (refresh) => {
     failure = 'service';
   }
   inFlight -= 1;
-  // An answer that arrives late must not replace a newer one.
-  if (answer && (!data || answer.fetchedAt >= data.fetchedAt)) data = answer;
+  // Two views of the same cached reading can show different accounts.
+  if (answer && (!data || answer.fetchedAt > data.fetchedAt || (answer.fetchedAt === data.fetchedAt && seq > settled))) data = answer;
   if (seq > settled) {
     settled = seq;
     problem = failure;
@@ -181,9 +181,10 @@ const applySettings = (version, next) => {
   settings = normalizeSettings(next);
   applyScale();
   if (!started) return;
-  if (JSON.stringify(previous.providers) !== JSON.stringify(settings.providers)
-    || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames)) {
-    void load(true);
+  const readingChanged = JSON.stringify(previous.providers) !== JSON.stringify(settings.providers)
+    || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames);
+  if (readingChanged || JSON.stringify(previous.hiddenAccounts) !== JSON.stringify(settings.hiddenAccounts)) {
+    void load(readingChanged);
     return;
   }
   if (previous.interval !== settings.interval) schedule();

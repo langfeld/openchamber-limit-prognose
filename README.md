@@ -44,7 +44,7 @@ Danach erscheint der Abschnitt „Limit-Prognose“ im Arbeitsstatus-Panel recht
 Das Icon der Erweiterung in der rechten Leiste öffnet ihre Einstellungen. Jede Änderung gilt sofort.
 
 - **Anbieter:** Anfangs dieselbe Auswahl wie im Abschnitt „Nutzung“. Sobald du hier etwas änderst, gilt die eigene Auswahl. „Auswahl aus ‚Nutzung‘ übernehmen“ stellt das zurück. Der Abschnitt zeigt nur Anbieter, die ein Wochenlimit melden.
-- **Claude-Konten:** Nur wenn OpenCode Claude Agent über mehrere Ordner führt. Je Konto ein Name, der hinter „Claude“ steht. Er gilt für den Ordner, auch wenn er unter einem anderen Namen (einer Verknüpfung) in der Liste steht.
+- **Claude-Konten:** Bei mehreren Konten kannst du jedes einzeln ein- und ausblenden. Entferne etwa das Häkchen bei „Claude Ultra 2“, um nur dieses Konto auszublenden. Setze es wieder, um das Konto erneut zu sehen. Der Name und die Auswahl gelten für den jeweiligen Ordner, auch bei Verknüpfungen. OpenCode kann weiterhin zwischen allen Konten wechseln.
 - **Leistenhöhe:** 4 px entspricht der Leiste unter „Kontext“.
 - **Tagesmarken:** schalten die Lücken für die Tage seit dem Reset ein oder aus. Ab Werk an.
 - **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.

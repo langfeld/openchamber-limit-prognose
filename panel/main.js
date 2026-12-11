@@ -2280,19 +2280,22 @@ ${GUEST_UI_LOOK_CSS}`;
     /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
     providers: null,
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
-    accountNames: Object.freeze({})
+    accountNames: Object.freeze({}),
+    /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
+    hiddenAccounts: Object.freeze([])
   });
   var PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
   var PROVIDERS_MAX = 64;
   var ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
   var ACCOUNT_NAME_MAX = 40;
-  var ACCOUNT_NAMES_MAX = 16;
+  var ACCOUNTS_MAX = 16;
   var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+  var uniqueIds = (values, pattern, max) => [...new Set(values.filter((id) => typeof id === "string" && pattern.test(id)))].slice(0, max);
   var normalizeNames = (value) => {
     const names = {};
     if (!value || typeof value !== "object" || Array.isArray(value)) return names;
     for (const [key, name] of Object.entries(value)) {
-      if (Object.keys(names).length >= ACCOUNT_NAMES_MAX) break;
+      if (Object.keys(names).length >= ACCOUNTS_MAX) break;
       if (!ACCOUNT_KEY.test(key) || typeof name !== "string") continue;
       const trimmed = name.trim().slice(0, ACCOUNT_NAME_MAX).trim();
       if (trimmed) names[key] = trimmed;
@@ -2301,13 +2304,13 @@ ${GUEST_UI_LOOK_CSS}`;
   };
   var normalizeSettings = (value) => {
     const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-    const providers = Array.isArray(source.providers) ? [...new Set(source.providers.filter((id) => typeof id === "string" && PROVIDER_ID.test(id)))].slice(0, PROVIDERS_MAX) : null;
     return {
       barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
       interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
       dayMarks: typeof source.dayMarks === "boolean" ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
-      providers,
-      accountNames: normalizeNames(source.accountNames)
+      providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
+      accountNames: normalizeNames(source.accountNames),
+      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
     };
   };
 
@@ -2317,6 +2320,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "de",
     loading: "Lade Nutzungswerte \u2026",
     none: "Keiner deiner Anbieter meldet ein 7-Tage-Limit.",
+    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. Unter \u201EClaude-Konten\u201C kannst du sie wieder einblenden.",
     windows: { "5h": "5-Stunden-Limit", "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
     active: "aktiv",
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
@@ -2388,7 +2392,7 @@ ${GUEST_UI_LOOK_CSS}`;
       noWeekly: "meldet kein 7-Tage-Limit",
       providersUnavailable: (reason2) => `Anbieter nicht abrufbar: ${reason2}`,
       accounts: "Claude-Konten",
-      accountsHint: "OpenCode f\xFChrt Claude \xFCber diese Ordner und wechselt, wenn ein Konto sein Limit erreicht. Ein Name steht hinter \u201EClaude\u201C, ohne Namen der Ordner.",
+      accountsHint: "Ist \u201EClaude\u201C oben ausgew\xE4hlt, erscheinen hier angehakte Konten in der Prognose. OpenCode kann weiterhin alle Konten nutzen.",
       accountPlaceholder: "Name, etwa Max",
       display: "Darstellung",
       barHeight: "Leistenh\xF6he",
@@ -2415,6 +2419,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "en",
     loading: "Loading usage \u2026",
     none: "None of your providers reports a 7-day limit.",
+    allHidden: "All entries are hidden. Show them again under \u201CClaude accounts\u201D.",
     windows: { "5h": "5-Hour Limit", "7d": "7-Day Limit", weekly: "Weekly" },
     active: "active",
     activeHint: "New requests from OpenCode run on this account right now.",
@@ -2485,7 +2490,7 @@ ${GUEST_UI_LOOK_CSS}`;
       noWeekly: "reports no 7-day limit",
       providersUnavailable: (reason2) => `Providers unavailable: ${reason2}`,
       accounts: "Claude accounts",
-      accountsHint: 'OpenCode runs Claude on these folders and moves on when an account hits its limit. A name follows "Claude"; without one, the folder does.',
+      accountsHint: "When Claude is selected above, checked accounts appear in the forecast. OpenCode can still use all accounts.",
       accountPlaceholder: "Name, such as Max",
       display: "Display",
       barHeight: "Bar height",
@@ -2532,6 +2537,8 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
 .lp-muted { margin: 0; color: var(--oc-muted, GrayText); font-size: 0.8125rem; }
 .lp-group { display: flex; flex-direction: column; gap: 0.625rem; }
 .lp-group > .lp-muted { margin-top: -0.25rem; }
+.lp-account { display: grid; gap: 0.25rem; overflow-wrap: anywhere; }
+.lp-account > :last-child { padding-inline-start: 22px; }
 .lp-error { margin: 0; color: var(--oc-error-text, #d33); font-size: 0.8125rem; }
 .lp-legend { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: 0.375rem; color: var(--oc-muted, GrayText); font-size: 0.8125rem; }
 `;
@@ -2577,7 +2584,13 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       choices = { error: error.code ?? "service" };
     }
   };
-  var save = async (patch) => {
+  var typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
+  var save = async (patch = {}) => {
+    if (pendingNames) {
+      clearTimeout(nameTimer);
+      patch = { ...patch, accountNames: pendingNames };
+      pendingNames = null;
+    }
     try {
       accept(await request("PUT", "/settings", { ...settings, ...patch }));
       note = null;
@@ -2585,20 +2598,7 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       note = messages.panel.saveFailed;
     }
     if ("providers" in patch) await loadProviders();
-    render();
-  };
-  var typing = () => document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
-  var saveNames = async () => {
-    const accountNames = pendingNames;
-    pendingNames = null;
-    try {
-      accept(await request("PUT", "/settings", { ...settings, accountNames }));
-      note = null;
-      if (!typing()) render();
-    } catch {
-      note = messages.panel.saveFailed;
-      render();
-    }
+    if (note || !typing()) render();
   };
   var queueName = (key, value) => {
     const names = { ...pendingNames ?? settings.accountNames };
@@ -2607,7 +2607,13 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
     else delete names[key];
     pendingNames = names;
     clearTimeout(nameTimer);
-    nameTimer = setTimeout(() => void saveNames(), NAME_SAVE_MS);
+    nameTimer = setTimeout(() => void save(), NAME_SAVE_MS);
+  };
+  var toggleAccount = (key, checked) => {
+    const hidden = new Set(settings.hiddenAccounts);
+    if (checked) hidden.delete(key);
+    else hidden.add(key);
+    void save({ hiddenAccounts: [...hidden] });
   };
   var toggleProvider = (id, checked) => {
     const selected = new Set((choices?.providers ?? []).filter((provider) => provider.selected).map((provider) => provider.id));
@@ -2630,7 +2636,9 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
   var mount = (parent, mountFn, props) => {
     const slot = document.createElement("div");
     parent.append(slot);
-    handles.push(mountFn(slot, props));
+    const handle = mountFn(slot, props);
+    handles.push(handle);
+    return handle;
   };
   var render = () => {
     for (const handle of handles) handle.dispose();
@@ -2668,13 +2676,25 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       const section = document.createElement("section");
       section.className = "lp-group";
       section.append(heading("h2", text.accounts), muted2(text.accountsHint));
-      for (const account of accounts) {
-        mount(section, mountTextField, {
-          label: account.key,
-          value: names[account.key] ?? "",
-          placeholder: text.accountPlaceholder,
-          onChange: (value) => queueName(account.key, value)
+      for (const { key } of accounts) {
+        const group = document.createElement("div");
+        group.className = "lp-account";
+        const label = (name) => name ? `Claude ${name}` : `Claude (${key})`;
+        const checkbox = mount(group, mountCheckbox, {
+          label: label(names[key]),
+          checked: !settings.hiddenAccounts.includes(key),
+          onChange: (checked) => toggleAccount(key, checked)
         });
+        mount(group, mountTextField, {
+          label: key,
+          value: names[key] ?? "",
+          placeholder: text.accountPlaceholder,
+          onChange: (value) => {
+            queueName(key, value);
+            checkbox.update({ label: label(pendingNames[key]) });
+          }
+        });
+        section.append(group);
       }
       panel.append(section);
     }

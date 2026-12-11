@@ -260,7 +260,10 @@ const withClaudeAccounts = (readings, accounts) => {
   const merged = [...readings];
   if (at >= 0) {
     merged[at] = { ...merged[at], short: true };
-    if (accounts.own) merged[at] = { ...merged[at], displayName: accounts.own.name, active: accounts.own.active };
+    if (accounts.own) {
+      const { key, name, active } = accounts.own;
+      merged[at] = { ...merged[at], accountKey: key, displayName: name, active };
+    }
   }
   merged.splice(at >= 0 ? at + 1 : merged.length, 0, ...accounts.readings);
   return merged;
@@ -346,6 +349,13 @@ const answer = (refresh) => {
       });
   }
   return pending;
+};
+
+/** Filter after the cache: a hidden account can come back with its last reading, even an error. */
+const visibleForecast = (forecast) => {
+  if (!settings.hiddenAccounts.length) return forecast;
+  const providers = forecast.providers.filter(({ accountKey }) => !settings.hiddenAccounts.includes(accountKey));
+  return { ...forecast, providers, allHidden: providers.length === 0 && forecast.providers.length > 0 };
 };
 
 /**
@@ -455,7 +465,7 @@ const routes = {
       }
     }
     try {
-      return [200, await answer(url.searchParams.get('refresh') === '1')];
+      return [200, visibleForecast(await answer(url.searchParams.get('refresh') === '1'))];
     } catch (error) {
       return [502, { error: failureCode(error) }];
     }
