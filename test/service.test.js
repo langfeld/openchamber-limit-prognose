@@ -21,7 +21,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const READ_BUDGET_MS = 1500;
 const REFRESH_MIN_MS = 300;
 const SETTINGS_WAIT_MS = 400;
-const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {}, hiddenAccounts: [] };
+const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [] };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,7 +43,7 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  const resetAt = Date.now() + WEEK / 2;
+  const resetAt = behavior.resetAt ?? Date.now() + WEEK / 2;
   const weekly = (usedPercent) => ({ usedPercent, windowSeconds: 604800, resetAt });
   if (req.url === '/api/quota/providers') return reply(200, { providers: behavior.configured });
   if (req.url === '/api/quota/claude') {
@@ -56,7 +56,7 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
     return reply(200, {
       providerId: 'claude', providerName: 'Claude', ok: true, configured: true, fetchedAt: Date.now(),
       usage: {
-        windows: { ...five, '7d': weekly(30) },
+        windows: { ...five, '7d': weekly(behavior.claudeUsed ?? 30) },
         models: { Fable: { windows: { '7d': weekly(60) } }, Opus: { windows: { '7d': weekly(5) } } },
       },
     });
@@ -242,22 +242,58 @@ describe('forecast', () => {
     assert.deepEqual([answer.status, answer.body], [502, { error: 'settings' }]);
   });
 
-  it('notes each window once an hour', async () => {
+  it('skips unchanged readings within the hour, but records a new reset even at the same usage', async () => {
+    behavior.resetAt = Date.now() + WEEK / 2;
     await refresh();
-    const lines = (await fs.readFile(path.join(dataDir, 'verlauf.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-    const claude = lines.filter((line) => line.provider === 'claude').map((line) => line.window);
-    assert.ok(claude.includes('window-7d') && claude.includes('model-Fable-7d'));
-    // Several readings so far, one line per window.
-    assert.equal(new Set(claude).size, claude.length);
-    assert.deepEqual(Object.keys(lines[0]).sort(), ['elapsed', 'projected', 'provider', 'resetAt', 'status', 't', 'used', 'window']);
+    const history = path.join(dataDir, 'verlauf.jsonl');
+    const before = await fs.readFile(history, 'utf8');
+    behavior.resetAt += 1000;
     await refresh();
-    const again = (await fs.readFile(path.join(dataDir, 'verlauf.jsonl'), 'utf8')).trim().split('\n');
-    assert.equal(again.length, lines.length);
+    assert.equal(await fs.readFile(history, 'utf8'), before);
+    behavior.resetAt += HOUR;
+    await refresh();
+    const added = (await fs.readFile(history, 'utf8')).slice(before.length).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(added.map((row) => row.window), ['window-7d', 'model-Fable-7d']);
+    assert.ok(added.every((row) => row.provider === 'claude' && row.resetAt === behavior.resetAt));
+    assert.deepEqual(Object.keys(added[0]).sort(), ['elapsed', 'projected', 'provider', 'resetAt', 'status', 't', 'used', 'window']);
   });
 
-  it('does not note a window twice after a restart, and counts settings on', async () => {
+  it('pauses history without losing old samples or live readings, and resumes on fresh changes', async () => {
     await refresh();
-    const before = (await fs.readFile(path.join(dataDir, 'verlauf.jsonl'), 'utf8')).trim().split('\n').length;
+    const history = path.join(dataDir, 'verlauf.jsonl');
+    const before = await fs.readFile(history, 'utf8');
+    await askJson('PUT', '/settings', { ...DEFAULTS, recordHistory: false });
+    const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'einstellungen.json'), 'utf8'));
+    assert.equal(saved.recordHistory, false);
+    behavior.claudeUsed = 41;
+    const live = await refresh();
+    assert.equal(live.body.providers[0].windows[0].usedPercent, 41);
+    assert.equal(await fs.readFile(history, 'utf8'), before);
+    await askJson('PUT', '/settings', DEFAULTS);
+    await askJson('GET', '/forecast');
+    assert.equal(await fs.readFile(history, 'utf8'), before);
+    behavior.claudeUsed = 42;
+    await refresh();
+    const after = await fs.readFile(history, 'utf8');
+    assert.ok(after.startsWith(before));
+    const added = after.slice(before.length).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(added.map(({ window, used }) => [window, used]), [['window-7d', 42], ['model-Fable-7d', 60]]);
+  });
+
+  it('recovers running windows during an outage after restart, without recording twice or losing settings', async () => {
+    await refresh();
+    const history = path.join(dataDir, 'verlauf.jsonl');
+    // Codex is down. Its latest recorded sample also has an expired limit.
+    const now = Date.now();
+    const sample = { t: now - 50 * HOUR, provider: 'codex', used: 100, resetAt: now + 16 * HOUR };
+    const rows = [
+      { ...sample, t: sample.t - HOUR, window: 'model-Former-7d' },
+      { ...sample, window: 'window-weekly' },
+      { ...sample, window: 'model-Extra-7d', used: 0 },
+      { ...sample, window: 'model-Expired-7d', resetAt: now - HOUR },
+    ];
+    await fs.appendFile(history, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    const before = await fs.readFile(history, 'utf8');
     const { body: { version: oldVersion } } = await askJson('GET', '/settings');
     // A second service on the same data folder stands in for the restarted one.
     const port = await freePort();
@@ -266,18 +302,24 @@ describe('forecast', () => {
       stdio: 'ignore',
     });
     try {
-      let answered = false;
+      let answered = null;
       for (let attempt = 0; attempt < 50 && !answered; attempt++) {
         try {
           const response = await fetch(`http://127.0.0.1:${port}/forecast`, { headers: { authorization: `Bearer ${TOKEN}` } });
-          answered = response.ok;
+          if (response.ok) answered = await response.json();
         } catch {
           await pause(100);
         }
       }
       assert.ok(answered, 'the second service answered');
+      const codex = answered.providers.find((provider) => provider.id === 'codex');
+      assert.equal(codex.stale.code, 'failed');
+      assert.equal(codex.sampledAt, sample.t);
+      assert.deepEqual(codex.windows.map((w) => [w.key, w.usedPercent, Math.round(w.elapsedPercent)]), [
+        ['window-weekly', 100, 90], ['model-Extra-7d', 0, 90],
+      ]);
       await pause(100);
-      const after = (await fs.readFile(path.join(dataDir, 'verlauf.jsonl'), 'utf8')).trim().split('\n').length;
+      const after = await fs.readFile(history, 'utf8');
       assert.equal(after, before);
       // A page that knew the old service must see the new one as newer.
       const settings = await fetch(`http://127.0.0.1:${port}/settings`, { headers: { authorization: `Bearer ${TOKEN}` } });
@@ -362,7 +404,7 @@ describe('settings', () => {
 });
 
 describe('Claude Agent accounts', () => {
-  const NAMES = { '~/.claude': 'Ultra', '~/.claude-2': 'Max' };
+  const NAMES = { '~/.claude': 'Pro', '~/.claude-2': 'Max' };
   let config;
   let database;
   let replyAt;
@@ -401,7 +443,7 @@ describe('Claude Agent accounts', () => {
     const { status, body } = await refresh();
     assert.equal(status, 200);
     assert.deepEqual(body.providers.map((provider) => [provider.id, provider.name, provider.active]), [
-      ['claude', 'Claude Ultra', false],
+      ['claude', 'Claude Pro', false],
       ['claude-agent:claude-2', 'Claude Max', true],
       ['codex', 'Codex', null],
     ]);
@@ -439,7 +481,7 @@ describe('Claude Agent accounts', () => {
   it('lists the accounts by their real folder for the settings page', async () => {
     await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
     const { body } = await askJson('GET', '/providers');
-    assert.deepEqual(body.claudeAccounts, [{ key: '~/.claude', name: 'Ultra' }, { key: '~/.claude-2', name: 'Max' }]);
+    assert.deepEqual(body.claudeAccounts, [{ key: '~/.claude', name: 'Pro' }, { key: '~/.claude-2', name: 'Max' }]);
   });
 
   it('hides either account by real folder and restores it from the cache without changing the Usage choice', async () => {
@@ -450,14 +492,14 @@ describe('Claude Agent accounts', () => {
     const all = await show([]);
     const before = hits.get('/api/quota/claude');
     const withoutMax = await show(['~/.claude-2']);
-    assert.deepEqual(withoutMax.map(({ name, active }) => [name, active]), [['Claude Ultra', false], ['Codex', null]]);
+    assert.deepEqual(withoutMax.map(({ name, active }) => [name, active]), [['Claude Pro', false], ['Codex', null]]);
     const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'einstellungen.json'), 'utf8'));
     assert.deepEqual(saved.hiddenAccounts, ['~/.claude-2']);
     const { body: choices } = await askJson('GET', '/providers');
     assert.equal(choices.following, true);
-    assert.deepEqual(choices.claudeAccounts.map(({ name }) => name), ['Ultra', 'Max']);
-    const withoutUltra = await show(['~/.claude']);
-    assert.deepEqual(withoutUltra.map(({ name, active }) => [name, active]), [['Claude Max', true], ['Codex', null]]);
+    assert.deepEqual(choices.claudeAccounts.map(({ name }) => name), ['Pro', 'Max']);
+    const withoutPro = await show(['~/.claude']);
+    assert.deepEqual(withoutPro.map(({ name, active }) => [name, active]), [['Claude Max', true], ['Codex', null]]);
     assert.deepEqual(await show([]), all);
     assert.equal(hits.get('/api/quota/claude'), before);
   });
@@ -466,7 +508,7 @@ describe('Claude Agent accounts', () => {
     const settings = { ...DEFAULTS, providers: ['claude'], accountNames: NAMES, hiddenAccounts: ['~/.claude-2'] };
     await askJson('PUT', '/settings', settings);
     await askJson('GET', '/forecast');
-    settings.accountNames = { ...NAMES, '~/.claude-2': 'Ultra' };
+    settings.accountNames = { ...NAMES, '~/.claude-2': 'Pro' };
     await askJson('PUT', '/settings', settings);
     const { body } = await askJson('GET', '/forecast');
     assert.deepEqual(body.providers.map(({ id }) => id), ['claude']);

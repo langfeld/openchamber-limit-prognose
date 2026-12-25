@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { forecastWindow, windowAt } from '../service/forecast.js';
 import { DAY_MS, dayFractions, dayMaskImage, dayProgress } from '../src/day-marks.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -53,6 +54,16 @@ describe('dayMaskImage', () => {
 });
 
 describe('dayProgress', () => {
+  it('shows the last day even when the full bar was last read on the fourth', () => {
+    const resetAt = Date.UTC(2026, 10, 12, 9);
+    const reading = forecastWindow({ usedPercent: 100, resetAt }, resetAt - 3.5 * DAY_MS);
+    const shown = windowAt(reading, resetAt - DAY_MS / 2);
+    assert.equal(shown.status, 'exhausted');
+    assert.equal(shown.elapsedPercent.toFixed(1), '92.9');
+    assert.equal(dayProgress(shown).day, 7);
+    assert.equal(dayProgress(reading).day, 4);
+  });
+
   it('names the running day and the use in days of budget', () => {
     // A fifth of the limit in the first day: more than a day's budget.
     assert.deepEqual(dayProgress({ usedPercent: 20, elapsedPercent: 10, windowMs: WEEK }), { day: 1, days: 7, budgetDays: 1.4 });

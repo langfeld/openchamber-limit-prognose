@@ -44,8 +44,19 @@ export const shortWindowLength = (label, window) => {
 /** The first seventh of a window has no projection yet: a day of a week, 43 minutes of five hours. */
 export const minElapsedFor = (windowMs) => Math.min(MIN_ELAPSED_MS, windowMs / 7);
 
+const NO_FORECAST = { elapsedPercent: null, projectedPercent: null, exhaustAt: null, forecastFrom: null };
+const elapsedMs = ({ resetAt, windowMs }, at) => Math.max(0, windowMs - (resetAt - at));
+
+/** Advance the mark and its tooltip even on a cached answer. Only a new reading can change the pace. */
+export const windowAt = (window, now) => {
+  if (window.status === 'idle' || window.usedPercent === null || window.resetAt === null) return window;
+  if (window.resetAt <= now) return { ...window, ...NO_FORECAST, status: 'reset' };
+  return { ...window, elapsedPercent: (elapsedMs(window, now) / window.windowMs) * 100 };
+};
+
 /**
- * Forecast for one window as of `now`, the time of its reading.
+ * Forecast for one window. The clock stands at `now`, but the consumption
+ * was measured at `sampledAt`. A failed read is not evidence of a pause.
  *
  * `status` is one of
  * - `ok`, `tight`, `over`: projected to the reset; `over` with the time the limit runs out;
@@ -58,28 +69,23 @@ export const minElapsedFor = (windowMs) => Math.min(MIN_ELAPSED_MS, windowMs / 7
  * The verdict follows the whole percent the section shows, so a forecast shown
  * as 100% never reads as running out.
  */
-export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
+export const forecastWindow = (window, now, windowMs = WEEK_MS, sampledAt = now) => {
+  const idle = window?.idle === true;
   const used = finite(window?.usedPercent);
   const resetAt = finite(window?.resetAt);
-  const result = {
-    status: 'unknown',
-    usedPercent: used,
+  const result = windowAt({
+    status: idle ? 'idle' : 'unknown',
+    usedPercent: idle ? 0 : used,
     resetAt,
     /** The window's length, which the day marks divide. */
     windowMs,
-    elapsedPercent: null,
-    projectedPercent: null,
-    exhaustAt: null,
-    forecastFrom: null,
-  };
-  if (window?.idle === true) return { ...result, status: 'idle', usedPercent: 0 };
-  if (used === null) return result;
-  if (resetAt !== null && resetAt <= now) return { ...result, status: 'reset' };
-
-  const elapsed = resetAt === null ? null : windowMs - Math.min(resetAt - now, windowMs);
-  if (elapsed !== null) result.elapsedPercent = (elapsed / windowMs) * 100;
+    ...NO_FORECAST,
+  }, now);
+  if (idle || used === null || result.status === 'reset') return result;
   if (used >= 100) return { ...result, status: 'exhausted' };
-  if (elapsed === null) return result;
+  if (resetAt === null) return result;
+
+  const elapsed = elapsedMs(result, sampledAt);
   const minElapsed = minElapsedFor(windowMs);
   if (elapsed < minElapsed) {
     return { ...result, status: 'early', forecastFrom: resetAt - windowMs + minElapsed };
@@ -89,7 +95,7 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS) => {
   const shown = Math.round(projected);
   if (shown > 100) {
     // At `used / elapsed` per millisecond, the rest of the limit lasts this long.
-    return { ...result, status: 'over', projectedPercent: projected, exhaustAt: now + ((100 - used) * elapsed) / used };
+    return { ...result, status: 'over', projectedPercent: projected, exhaustAt: sampledAt + ((100 - used) * elapsed) / used };
   }
   return { ...result, status: shown >= TIGHT_PERCENT ? 'tight' : 'ok', projectedPercent: projected };
 };
@@ -146,7 +152,7 @@ export const buildForecast = ({ readings, selectedModels = {}, now }) => {
       if (length === null) return;
       // A five-hour window that has not begun has no reset time yet: free, not unknown.
       const notBegun = weekly === null && finite(window?.resetAt) === null && (finite(window?.usedPercent) ?? 0) === 0;
-      provider.windows.push({ key, label, model, ...forecastWindow(notBegun ? { ...window, idle: true } : window, sampledAt, length) });
+      provider.windows.push({ key, label, model, ...forecastWindow(notBegun ? { ...window, idle: true } : window, now, length, sampledAt) });
     };
     for (const [label, window] of Object.entries(result.usage?.windows ?? {})) {
       add(`window-${label}`, label, null, window);

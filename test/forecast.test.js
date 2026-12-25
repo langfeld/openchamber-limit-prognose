@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  buildForecast, FIVE_HOURS_MS, forecastWindow, MIN_ELAPSED_MS, minElapsedFor, shortWindowLength, WEEK_MS, weeklyWindowLength,
+  buildForecast, FIVE_HOURS_MS, forecastWindow, MIN_ELAPSED_MS, minElapsedFor, shortWindowLength, WEEK_MS, weeklyWindowLength, windowAt,
 } from '../service/forecast.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -150,13 +150,18 @@ describe('buildForecast', () => {
     assert.deepEqual(providers.map((provider) => provider.id), ['claude']);
   });
 
-  it('keeps the windows of a failed read from the last good one, projected as of then', () => {
+  it('moves the marks after a failed read but keeps the pace of the last good reading', () => {
     const earlier = now - 2 * HOUR;
     const reading = { id: 'claude', name: 'Claude', result: claude, sampledAt: earlier, failure: { code: 'timeout', detail: null } };
     const { providers } = buildForecast({ readings: [reading], selectedModels: { claude: ['Fable'] }, now });
     assert.deepEqual(providers[0].stale, { code: 'timeout', detail: null });
     assert.equal(providers[0].sampledAt, earlier);
-    assert.equal(providers[0].windows[0].elapsedPercent, ((84 - 2) / 168) * 100);
+    const [account, model] = providers[0].windows;
+    assert.equal(account.elapsedPercent, 50);
+    assert.equal(model.elapsedPercent, 50);
+    assert.equal(Math.round(account.projectedPercent), 51);
+    assert.equal(Math.round(model.projectedPercent), 123);
+    assert.equal(model.exhaustAt, earlier + (40 * 82 * HOUR) / 60);
   });
 
   it('keeps the error of a provider that was never read', () => {
@@ -176,11 +181,11 @@ describe('buildForecast', () => {
   });
 
   it('takes a Claude Agent account\'s name, state and age', () => {
-    const own = { ...fresh(claude), displayName: 'Claude Ultra', active: false };
+    const own = { ...fresh(claude), displayName: 'Claude Pro', active: false };
     const other = { ...fresh(claude), id: 'claude-agent:claude-2', displayName: 'Claude Max', active: true, passive: true, restingSince: now - HOUR, short: true };
     const { providers } = buildForecast({ readings: [own, other, fresh(claude)], now });
     assert.deepEqual(providers.map((provider) => [provider.name, provider.active, provider.passive, provider.restingSince]), [
-      ['Claude Ultra', false, false, null],
+      ['Claude Pro', false, false, null],
       ['Claude Max', true, true, now - HOUR],
       ['Claude', null, false, null],
     ]);
@@ -230,5 +235,15 @@ describe('five-hour windows', () => {
     assert.equal(idle.usedPercent, 0);
     assert.equal(idle.projectedPercent, null);
     assert.equal(idle.elapsedPercent, null);
+  });
+
+  it('advances a cached short window only until the reset', () => {
+    const reading = forecastWindow(five(60, 150), now, FIVE_HOURS_MS);
+    assert.equal(windowAt(reading, now + HOUR).elapsedPercent, 70);
+    const reset = windowAt(reading, reading.resetAt);
+    assert.equal(reset.status, 'reset');
+    assert.equal(reset.elapsedPercent, null);
+    assert.equal(reset.projectedPercent, null);
+    assert.equal(reset.exhaustAt, null);
   });
 });

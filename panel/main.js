@@ -2277,6 +2277,8 @@ ${GUEST_UI_LOOK_CSS}`;
     interval: 10,
     /** Gaps in the bar where each day since the reset ends. */
     dayMarks: true,
+    /** Append fresh quota samples to the local history. */
+    recordHistory: true,
     /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
     providers: null,
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
@@ -2308,6 +2310,7 @@ ${GUEST_UI_LOOK_CSS}`;
       barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
       interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
       dayMarks: typeof source.dayMarks === "boolean" ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
+      recordHistory: typeof source.recordHistory === "boolean" ? source.recordHistory : DEFAULT_SETTINGS.recordHistory,
       providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
       accountNames: normalizeNames(source.accountNames),
       hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
@@ -2403,6 +2406,8 @@ ${GUEST_UI_LOOK_CSS}`;
       interval: "Neu laden alle",
       intervalOption: (minutes) => `${minutes} Minuten`,
       intervalHint: "Jede Abfrage geht bis zum Anbieter durch. K\xFCrzere Abst\xE4nde bedeuten mehr Anfragen dort.",
+      recordHistory: "Verlauf dauerhaft speichern",
+      recordHistoryHint: "Speichert Verbrauch, Reset und Prognose lokal bei \xC4nderungen, sonst etwa st\xFCndlich. Ausschalten beendet die Aufzeichnung und beh\xE4lt bisherige Eintr\xE4ge.",
       legend: "So liest du die Leiste",
       legendItems: [
         "Volle Farbe: schon verbraucht.",
@@ -2501,6 +2506,8 @@ ${GUEST_UI_LOOK_CSS}`;
       interval: "Refresh every",
       intervalOption: (minutes) => `${minutes} minutes`,
       intervalHint: "Every reading reaches the provider. Shorter intervals mean more requests there.",
+      recordHistory: "Keep usage history",
+      recordHistoryHint: "Saves usage, reset times and forecasts locally when limits change, otherwise about once an hour. Turning this off stops recording and keeps existing entries.",
       legend: "Reading the bar",
       legendItems: [
         "Solid colour: used so far.",
@@ -2724,6 +2731,12 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       onChange: (id) => void save({ interval: Number(id) })
     });
     reading.append(muted2(text.intervalHint));
+    mount(reading, mountSwitch, {
+      label: text.recordHistory,
+      description: text.recordHistoryHint,
+      checked: settings.recordHistory,
+      onChange: (checked) => void save({ recordHistory: checked })
+    });
     panel.append(reading);
     const legend = document.createElement("section");
     legend.className = "lp-group";

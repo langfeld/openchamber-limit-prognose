@@ -13,7 +13,7 @@ const HOUR = 60 * 60 * 1000;
 const now = Date.UTC(2026, 11, 11, 10, 0);
 
 let home;
-let ultra;
+let pro;
 let max;
 let alias;
 let database;
@@ -28,20 +28,20 @@ const writeConfig = (configDir, name = 'opencode.json') => fs.writeFileSync(path
 
 before(() => {
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'limit-prognose-claude-')));
-  ultra = path.join(home, '.claude');
+  pro = path.join(home, '.claude');
   max = path.join(home, '.claude-2');
   alias = path.join(home, '.claude-2b');
-  fs.mkdirSync(ultra);
+  fs.mkdirSync(pro);
   fs.mkdirSync(max);
   fs.symlinkSync(max, alias);
   fs.mkdirSync(path.join(home, '.config', 'opencode'), { recursive: true });
   database = path.join(home, 'opencode.db');
-  // A chat on Ultra, one on Max (under the alias), one that moved from Ultra to Max, one the storage does not know.
+  // A chat on Pro, one on Max (under the alias), one that moved from Pro to Max, one the storage does not know.
   writeOpenCodeDatabase(database, {
     storage: {
       'last-account': alias,
-      'accounts/ses_ultra': ultra,
-      'sessions/ses_ultra': { claudeSessionID: 'claude-u' },
+      'accounts/ses_pro': pro,
+      'sessions/ses_pro': { claudeSessionID: 'claude-u' },
       'accounts/ses_max': alias,
       [`sessions/ses_max:${alias}`]: { claudeSessionID: 'claude-m' },
       'accounts/ses_moved': max,
@@ -49,9 +49,9 @@ before(() => {
       [`sessions/ses_moved:${max}`]: { claudeSessionID: 'claude-moved-m' },
     },
     replies: [
-      { id: 'r1', chat: 'ses_ultra', at: now - HOUR, windows: unified({ seven: [0.5, now + 2 * 24 * HOUR] }) },
+      { id: 'r1', chat: 'ses_pro', at: now - HOUR, windows: unified({ seven: [0.5, now + 2 * 24 * HOUR] }) },
       { id: 'r2', chat: 'ses_max', at: now - 3 * HOUR, windows: unified({ five: [0.2, now + HOUR], seven: [0.1, now + 5 * 24 * HOUR] }) },
-      // Newer than r2, in a chat that moved: its Claude session tells it was Ultra's.
+      // Newer than r2, in a chat that moved: its Claude session tells it was Pro's.
       { id: 'r3', chat: 'ses_moved', at: now - 30 * 60 * 1000, windows: unified({ seven: [0.9, now + 2 * 24 * HOUR] }), claudeSession: 'claude-moved-u' },
       { id: 'r4', chat: 'ses_moved', at: now - 2 * HOUR, windows: unified({ five: [0.4, now + 2 * HOUR], seven: [0.3, now + 5 * 24 * HOUR] }), claudeSession: 'claude-moved-m' },
       { id: 'r5', chat: 'ses_unknown', at: now - 10 * 60 * 1000, windows: unified({ seven: [0.7, now + 2 * 24 * HOUR] }) },
@@ -74,7 +74,7 @@ describe('parseJsonc', () => {
 describe('readFolders', () => {
   it('lists the folders in order, once per real folder, named from the home folder', () => {
     writeConfig(['~/.claude', '~/.claude-2b', '~/.claude-2']);
-    assert.deepEqual(readFolders(home), [{ real: ultra, key: '~/.claude' }, { real: max, key: '~/.claude-2' }]);
+    assert.deepEqual(readFolders(home), [{ real: pro, key: '~/.claude' }, { real: max, key: '~/.claude-2' }]);
   });
 
   it('takes a single folder, and nothing without a list', () => {
@@ -117,14 +117,14 @@ describe('readAccounts', () => {
     const { newest, last, error } = await readAccounts({ file: database, home, now, wanted: [max] });
     assert.equal(error, undefined);
     assert.equal(last, max);
-    // r3 is newer but was Ultra's; r6 is not Claude Agent's; r7 is too old.
+    // r3 is newer but was Pro's; r6 is not Claude Agent's; r7 is too old.
     assert.equal(newest.get(max).at, now - 2 * HOUR);
     assert.equal(newest.get(max).windows.five_hour.utilization, 0.4);
   });
 
   it('counts replies the storage does not know for the plain folder', async () => {
-    const { newest } = await readAccounts({ file: database, home, now, wanted: [ultra, max] });
-    assert.equal(newest.get(ultra).at, now - 10 * 60 * 1000);
+    const { newest } = await readAccounts({ file: database, home, now, wanted: [pro, max] });
+    assert.equal(newest.get(pro).at, now - 10 * 60 * 1000);
   });
 
   it('reports a database it cannot read', async () => {
@@ -136,12 +136,12 @@ describe('readAccounts', () => {
 });
 
 describe('claudeAgentAccounts', () => {
-  const names = { '~/.claude': 'Ultra', '~/.claude-2': 'Max' };
+  const names = { '~/.claude': 'Pro', '~/.claude-2': 'Max' };
 
   it('names OpenChamber\'s account and reads the others, the one new chats start on marked', async () => {
     writeConfig(['~/.claude', '~/.claude-2b']);
     const accounts = await claudeAgentAccounts({ home, now, names, database });
-    assert.deepEqual(accounts.own, { key: '~/.claude', name: 'Claude Ultra', active: false });
+    assert.deepEqual(accounts.own, { key: '~/.claude', name: 'Claude Pro', active: false });
     assert.equal(accounts.readings.length, 1);
     const [reading] = accounts.readings;
     assert.equal(reading.id, 'claude-agent:claude-2');

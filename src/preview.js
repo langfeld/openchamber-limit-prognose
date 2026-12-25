@@ -36,12 +36,12 @@ const secondAccount = (now, windows, restingMinutes, active) => ({
 
 const SCENARIOS = [
   {
-    title: 'Zwei Claude-Konten: Ultra leer, Max aktiv',
+    title: 'Zwei Claude-Konten: Pro leer, Max aktiv',
     now: new Date('2026-11-05T12:36:00+01:00').getTime(),
     state: (now) => ({
       data: buildForecast({
         readings: [
-          { ...reading(claude(100, 64), now), displayName: 'Claude Ultra', active: false },
+          { ...reading(claude(100, 64), now), displayName: 'Claude Pro', active: false },
           secondAccount(now, { ...weekly('5h', 38, now + 3 * 60 * 60 * 1000, 18000), ...weekly('7d', 22, SECOND_RESET) }, 2, true),
           reading(codex(52), now),
         ],
@@ -56,7 +56,7 @@ const SCENARIOS = [
     state: (now) => ({
       data: buildForecast({
         readings: [
-          { ...reading(claude(41, 30), now), displayName: 'Claude Ultra', active: true },
+          { ...reading(claude(41, 30), now), displayName: 'Claude Pro', active: true },
           secondAccount(now, { '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true }, ...weekly('7d', 22, SECOND_RESET) }, 26 * 60, false),
         ],
         selectedModels: { claude: ['Fable'] },

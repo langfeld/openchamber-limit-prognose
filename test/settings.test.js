@@ -5,18 +5,18 @@ import { BAR_HEIGHTS, DEFAULT_SETTINGS, INTERVALS, normalizeSettings } from '../
 
 describe('normalizeSettings', () => {
   it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, every account visible', () => {
-    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, providers: null, accountNames: {}, hiddenAccounts: [] });
+    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [] });
     assert.deepEqual(normalizeSettings('nonsense'), normalizeSettings(undefined));
     assert.deepEqual(normalizeSettings([]), { ...DEFAULT_SETTINGS });
   });
 
   it('keeps allowed values and replaces the others with defaults', () => {
     assert.deepEqual(
-      normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' } }),
-      { barHeight: 6, interval: 30, dayMarks: false, providers: ['claude'], accountNames: { '~/.claude': 'Ultra' }, hiddenAccounts: [] },
+      normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, recordHistory: false, providers: ['claude'], accountNames: { '~/.claude': 'Pro' } }),
+      { barHeight: 6, interval: 30, dayMarks: false, recordHistory: false, providers: ['claude'], accountNames: { '~/.claude': 'Pro' }, hiddenAccounts: [] },
     );
     assert.deepEqual(
-      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', providers: 'claude', accountNames: ['Ultra'], hiddenAccounts: 'all' }),
+      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', recordHistory: 'false', providers: 'claude', accountNames: ['Pro'], hiddenAccounts: 'all' }),
       DEFAULT_SETTINGS,
     );
   });
@@ -31,7 +31,7 @@ describe('normalizeSettings', () => {
   it('cleans the names of Claude Agent accounts', () => {
     const { accountNames } = normalizeSettings({
       accountNames: {
-        '~/.claude': '  Ultra ',
+        '~/.claude': '  Pro ',
         '/opt/claude': 'Arbeit',
         '~/.claude-2': 'x'.repeat(60),
         '~/.claude-3': '   ',
@@ -39,7 +39,7 @@ describe('normalizeSettings', () => {
         '~/.claude-4': 7,
       },
     });
-    assert.deepEqual(accountNames, { '~/.claude': 'Ultra', '/opt/claude': 'Arbeit', '~/.claude-2': 'x'.repeat(40) });
+    assert.deepEqual(accountNames, { '~/.claude': 'Pro', '/opt/claude': 'Arbeit', '~/.claude-2': 'x'.repeat(40) });
     const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`~/.claude-${i}`, `K${i}`]));
     assert.equal(Object.keys(normalizeSettings({ accountNames: many }).accountNames).length, 16);
   });

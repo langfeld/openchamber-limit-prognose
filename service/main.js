@@ -15,8 +15,8 @@
 // database without any token (`claude-agent.js`).
 //
 // It also keeps the extension's settings (`daten/einstellungen.json`), tells
-// waiting pages about changes, and notes the forecasts once an hour per window
-// (`daten/verlauf.jsonl`) so their accuracy can be checked later.
+// waiting pages about changes, and optionally appends quota readings and
+// forecasts to the local history (`daten/verlauf.jsonl`).
 
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -55,6 +55,8 @@ const SETTINGS_WAIT_MS = Number(process.env.LIMIT_PROGNOSE_SETTINGS_WAIT_MS) || 
 const CACHE_MS = 5 * 60 * 1000;
 const LIST_TIMEOUT_MS = 5_000;
 const HISTORY_EVERY_MS = 60 * 60 * 1000;
+/** A reset calculated from seconds remaining may drift between reads. */
+const RESET_TOLERANCE_MS = 60 * 1000;
 
 // Order and names of OpenChamber's own Usage section (`QUOTA_PROVIDERS`, 2.6.0).
 // Providers a later version adds follow in the order OpenChamber lists them.
@@ -199,6 +201,8 @@ const hasWeeklyWindow = (result) => [
 ].some(([label, window]) => weeklyWindowLength(label, window) !== null);
 
 const read = async () => {
+  const lastRecorded = await lastRecordedLoaded;
+  const recording = settings.recordHistory;
   const deadline = Date.now() + READ_BUDGET_MS;
   const { origin, shownProviders, selectedModels } = await readOpenChamber();
   const configured = await configuredProviders(origin, Math.min(LIST_TIMEOUT_MS, deadline - Date.now()));
@@ -233,7 +237,7 @@ const read = async () => {
   let shown = readings.filter(Boolean);
   if (ids.includes('claude')) shown = withClaudeAccounts(shown, await claudeAccounts());
   const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
-  void recordHistory(forecast);
+  if (recording && settings.recordHistory) await recordHistory(forecast, lastRecorded);
   return forecast;
 };
 
@@ -273,9 +277,32 @@ const rounded = (value) => (value === null ? null : Math.round(value * 10) / 10)
 /** The end of the record is enough to know when each window was last noted. */
 const HISTORY_TAIL_BYTES = 64 * 1024;
 
-/** When each window was last noted, read once from the record so a restart does not note it twice. */
+/**
+ * Reloading the extension loses the in-memory reading, even during a provider
+ * outage. Recover only still-running windows from one recorded sample. The
+ * history keys preserve the standard labels, but not custom window lengths.
+ */
+const readingFromHistory = (rows, now) => {
+  const sampledAt = rows[0].t;
+  const usage = { windows: {}, models: Object.create(null) };
+  let found = false;
+  for (const row of rows) {
+    if (!Number.isFinite(row.used) || !Number.isFinite(row.resetAt) || row.resetAt <= now) continue;
+    const match = /^(?:window|model-(.+))-(7d|weekly|5h)$/.exec(row.window);
+    if (!match) continue;
+    const [, model, label] = match;
+    const target = model ? (usage.models[model] ??= { windows: {} }) : usage;
+    target.windows[label] = { usedPercent: row.used, resetAt: row.resetAt };
+    found = true;
+  }
+  return found ? { result: { usage }, sampledAt } : null;
+};
+
+/** Restore the latest sample per provider without loading or trimming the whole archive. */
 const lastRecordedLoaded = (async () => {
   const last = new Map();
+  const rows = [];
+  const now = Date.now();
   let file;
   try {
     file = await fs.open(HISTORY_FILE, 'r');
@@ -286,11 +313,18 @@ const lastRecordedLoaded = (async () => {
     for (const line of buffer.toString('utf8').split('\n')) {
       try {
         const entry = JSON.parse(line);
-        const id = `${entry.provider}/${entry.window}`;
-        if (typeof entry.t === 'number' && entry.t > (last.get(id) ?? 0)) last.set(id, entry.t);
+        if (!Number.isFinite(entry.t) || entry.t > now) continue;
+        rows.push(entry);
       } catch {
         // Not a whole line.
       }
+    }
+    for (const [id, entries] of Map.groupBy(rows, (row) => row.provider)) {
+      const sampledAt = Math.max(...entries.map((row) => row.t));
+      const sample = entries.filter((row) => row.t === sampledAt);
+      last.set(id, new Map(sample.map((row) => [row.window, row])));
+      const good = readingFromHistory(sample, now);
+      if (good) lastGood.set(id, good);
     }
   } catch {
     // No record yet.
@@ -300,17 +334,22 @@ const lastRecordedLoaded = (async () => {
   return last;
 })();
 
-/** One line per window and hour, from fresh readings only. A failed write loses that line, nothing else. */
-const recordHistory = async (forecast) => {
-  const lastRecorded = await lastRecordedLoaded;
+/** Keep all windows of a sample together so a restart can recover the complete reading. */
+const recordHistory = async (forecast, lastRecorded) => {
   const lines = [];
+  const samples = new Map();
   for (const provider of forecast.providers) {
     if (provider.stale || provider.error) continue;
+    const previous = lastRecorded.get(provider.id);
+    if (previous?.size === provider.windows.length && provider.windows.every((window) => {
+      const last = previous.get(window.key);
+      return last && provider.sampledAt - last.t < HISTORY_EVERY_MS
+        && last.used === window.usedPercent
+        && Math.abs((last.resetAt ?? 0) - (window.resetAt ?? 0)) <= RESET_TOLERANCE_MS;
+    })) continue;
+    const sample = new Map();
     for (const window of provider.windows) {
-      const id = `${provider.id}/${window.key}`;
-      if (provider.sampledAt - (lastRecorded.get(id) ?? 0) < HISTORY_EVERY_MS) continue;
-      lastRecorded.set(id, provider.sampledAt);
-      lines.push(JSON.stringify({
+      const row = {
         t: provider.sampledAt,
         provider: provider.id,
         window: window.key,
@@ -319,13 +358,18 @@ const recordHistory = async (forecast) => {
         elapsed: rounded(window.elapsedPercent),
         projected: rounded(window.projectedPercent),
         resetAt: window.resetAt,
-      }));
+      };
+      sample.set(window.key, row);
+      lines.push(JSON.stringify(row));
     }
+    samples.set(provider.id, sample);
   }
   if (lines.length === 0) return;
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
+    if (!settings.recordHistory) return;
     await fs.appendFile(HISTORY_FILE, `${lines.join('\n')}\n`);
+    for (const [id, sample] of samples) lastRecorded.set(id, sample);
   } catch {
     // The forecast itself does not depend on the record.
   }

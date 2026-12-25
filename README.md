@@ -10,6 +10,8 @@ Erweiterung für OpenChamber (ab 2.6.0). Sie zeigt im Arbeitsstatus-Panel rechts
 - **Lücken (Tagesmarken):** teilen die Leiste in die sieben Tage seit dem Reset. Jeder Abschnitt ist das Budget eines Tages. Der Strich steht im Abschnitt des laufenden Tages. Reicht die Füllung über dessen Ende hinaus, nutzt du schon das Budget der folgenden Tage.
 - **Farbe:** Grün reicht (Prognose unter 85 %). Gelb wird knapp (85 bis 100 %). Rot reicht nicht, darunter steht, ab wann das Limit leer ist.
 
+Der Strich und der Tag im Hinweis folgen der Uhr, auch wenn das Neuladen fehlschlägt. Verbrauch und Prognose stammen dann vom letzten erfolgreichen Abruf. Nach einem Neustart kann die Erweiterung dafür den letzten Eintrag im lokalen Verlauf nutzen, solange das Limit noch läuft.
+
 Das Tempo ist der Durchschnitt seit dem letzten Reset, Nächte und Pausen eingerechnet. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau. Fährst du mit der Maus über ein Limit, erscheint ein Hinweis mit den genauen Zahlen, mit Tagesmarken auch der laufende Tag und wie vielen Tagen Budget der Verbrauch entspricht. 🗘 im Kopf des Abschnitts lädt sofort neu.
 
 ## Mehrere Claude-Konten
@@ -27,7 +29,7 @@ Die Nutzung von OpenChamber liest davon nur ein Konto (`~/.claude`). Steht Claud
 - **5-Stunden-Limit:** Für alle Claude-Konten gilt dieselbe Regel, auch für das, das OpenChamber liest: Meldet ein Konto ein 5-Stunden-Fenster, erscheint es mit Prognose ab dem ersten Siebtel (43 Minuten). Hat sein Plan keins, steht dort nur das 7-Tage-Limit. Ein 5-Stunden-Fenster, das gerade nicht läuft, heißt „frei“.
 - **Ruhende Konten:** Ein Konto, über das gerade nichts läuft, verbraucht nichts. Sein letzter Stand bleibt deshalb bis zum Reset richtig, die Prognose rechnet mit der Pause. Ist der Stand älter als eine Viertelstunde, steht darüber, von wann er ist. Ein seither zurückgesetztes Fenster heißt „frei“.
 - **aktiv:** markiert das Konto, mit dem OpenCode neue Chats beginnt.
-- **Namen:** In den Einstellungen bekommt jedes Konto einen Namen, etwa „Ultra“ und „Max“. Ohne Namen steht der Ordner da.
+- **Namen:** In den Einstellungen bekommt jedes Konto einen Namen, etwa „Pro“ und „Max“. Ohne Namen steht der Ordner da.
 
 ## Installation
 
@@ -44,12 +46,19 @@ Danach erscheint der Abschnitt „Limit-Prognose“ im Arbeitsstatus-Panel recht
 Das Icon der Erweiterung in der rechten Leiste öffnet ihre Einstellungen. Jede Änderung gilt sofort.
 
 - **Anbieter:** Anfangs dieselbe Auswahl wie im Abschnitt „Nutzung“. Sobald du hier etwas änderst, gilt die eigene Auswahl. „Auswahl aus ‚Nutzung‘ übernehmen“ stellt das zurück. Der Abschnitt zeigt nur Anbieter, die ein Wochenlimit melden.
-- **Claude-Konten:** Bei mehreren Konten kannst du jedes einzeln ein- und ausblenden. Entferne etwa das Häkchen bei „Claude Ultra 2“, um nur dieses Konto auszublenden. Setze es wieder, um das Konto erneut zu sehen. Der Name und die Auswahl gelten für den jeweiligen Ordner, auch bei Verknüpfungen. OpenCode kann weiterhin zwischen allen Konten wechseln.
+- **Claude-Konten:** Bei mehreren Konten kannst du jedes einzeln ein- und ausblenden. Entferne etwa das Häkchen bei „Claude Max“, um nur dieses Konto auszublenden. Setze es wieder, um das Konto erneut zu sehen. Der Name und die Auswahl gelten für den jeweiligen Ordner, auch bei Verknüpfungen. OpenCode kann weiterhin zwischen allen Konten wechseln.
 - **Leistenhöhe:** 4 px entspricht der Leiste unter „Kontext“.
 - **Tagesmarken:** schalten die Lücken für die Tage seit dem Reset ein oder aus. Ab Werk an.
 - **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.
+- **Verlauf dauerhaft speichern:** Unter „Aktualisierung“, ab Werk an. Ausschalten stoppt neue Einträge. Die Live-Prognose läuft weiter, bisherige Einträge bleiben erhalten.
 
 Schrift und Abstände stellst du nicht hier ein, sie folgen OpenChamber. Die Schrift übernimmt die Erweiterung aus „Schriftgröße der Benutzeroberfläche“, auch wenn du sie änderst, während sie läuft. Die Abstände errechnet sie aus der Breite des Panels, die mit der Einstellung „Abstände“ wächst.
+
+## Lokaler Verlauf
+
+Bei einem erfolgreichen Abruf speichert die Erweiterung den Stand des Anbieters, wenn sich Verbrauch, Reset-Termin oder angezeigte Limitfenster geändert haben. Sonst genügt etwa ein Eintrag pro Stunde und Limit. Dafür fragt sie nicht häufiger ab. Zwischen zwei Abrufen kennt sie den genauen Zeitpunkt einer Änderung nicht.
+
+`daten/verlauf.jsonl` im Erweiterungsordner enthält je Limit eine Zeile mit Zeitpunkt, Anbieter, Limit, Verbrauch, Prognose und Reset-Termin. Sie enthält keine Chattexte oder Zugangsdaten. Die Erweiterung hängt neue Messungen an und löscht alte nicht automatisch. Bei einem Ordnerwechsel nimm den Ordner `daten/` mit.
 
 ## Aufbau
 
@@ -62,7 +71,7 @@ Schrift und Abstände stellst du nicht hier ein, sie folgen OpenChamber. Die Sch
 | `service/settings.js` | Die Einstellungen und ihre erlaubten Werte |
 | `src/` | Abschnitt (`status.js`, Leiste in `render.js`, Tagesmarken in `day-marks.js`) und Einstellungs-Panel (`panel.js`). `status/main.js` und `panel/main.js` werden daraus gebaut. |
 | `daten/einstellungen.json` | Deine Einstellungen. Legt der Dienst an, gehört nicht ins Repo. |
-| `daten/verlauf.jsonl` | Pro Limit und Stunde eine Zeile mit Verbrauch und Prognose. Daraus lässt sich später nachrechnen, wie gut die Prognose getroffen hat. Legt der Dienst an, gehört nicht ins Repo. |
+| `daten/verlauf.jsonl` | Optionaler lokaler Verlauf für spätere Auswertungen. Legt der Dienst an, gehört nicht ins Repo. |
 | `test/` | Tests für Rechnung, Dienst, Einstellungen, Größen und Tagesmarken |
 | `preview/` | Vorschau ohne OpenChamber, nur zum Entwickeln |
 

@@ -241,6 +241,13 @@ host.onReady((context) => {
 
 window.addEventListener('resize', applyScale);
 
+// Keep the clock moving between readings, without asking the providers again.
+const tick = () => {
+  if (data && !document.hidden) render();
+};
+setInterval(tick, 60 * 1000);
+document.addEventListener('visibilitychange', tick);
+
 // The section's frame follows the content, up to the host's limit.
 new ResizeObserver(() => {
   void host.setHeight(Math.ceil(root.getBoundingClientRect().height)).catch(() => {});

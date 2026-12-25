@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   interval: 10,
   /** Gaps in the bar where each day since the reset ends. */
   dayMarks: true,
+  /** Append fresh quota samples to the local history. */
+  recordHistory: true,
   /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
   providers: null,
   /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
@@ -54,6 +56,7 @@ export const normalizeSettings = (value) => {
     barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
     interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
     dayMarks: typeof source.dayMarks === 'boolean' ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
+    recordHistory: typeof source.recordHistory === 'boolean' ? source.recordHistory : DEFAULT_SETTINGS.recordHistory,
     providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
     accountNames: normalizeNames(source.accountNames),
     hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : [],

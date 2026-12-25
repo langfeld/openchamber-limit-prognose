@@ -90,6 +90,8 @@ const de = {
     interval: 'Neu laden alle',
     intervalOption: (minutes) => `${minutes} Minuten`,
     intervalHint: 'Jede Abfrage geht bis zum Anbieter durch. Kürzere Abstände bedeuten mehr Anfragen dort.',
+    recordHistory: 'Verlauf dauerhaft speichern',
+    recordHistoryHint: 'Speichert Verbrauch, Reset und Prognose lokal bei Änderungen, sonst etwa stündlich. Ausschalten beendet die Aufzeichnung und behält bisherige Einträge.',
     legend: 'So liest du die Leiste',
     legendItems: [
       'Volle Farbe: schon verbraucht.',
@@ -189,6 +191,8 @@ const en = {
     interval: 'Refresh every',
     intervalOption: (minutes) => `${minutes} minutes`,
     intervalHint: 'Every reading reaches the provider. Shorter intervals mean more requests there.',
+    recordHistory: 'Keep usage history',
+    recordHistoryHint: 'Saves usage, reset times and forecasts locally when limits change, otherwise about once an hour. Turning this off stops recording and keeps existing entries.',
     legend: 'Reading the bar',
     legendItems: [
       'Solid colour: used so far.',

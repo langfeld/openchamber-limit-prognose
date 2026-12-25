@@ -6,6 +6,7 @@
 // would stand now. A fill left of the mark means the limit lasts. Optional
 // gaps split it into the days since the reset (`day-marks.js`).
 
+import { windowAt } from '../service/forecast.js';
 import { DAY_MS, dayFractions, dayMaskImage, dayProgress } from './day-marks.js';
 import { formatDuration, formatMoment, formatPercent, formatReset, formatStamp } from './format.js';
 import { PROVIDER_LOGOS } from './logos.js';
@@ -149,7 +150,8 @@ const bar = (window, dayMarks) => {
   return node;
 };
 
-const renderWindow = (window, provider, now, messages, dayMarks) => {
+const renderWindow = (snapshot, provider, now, messages, dayMarks) => {
+  const window = windowAt(snapshot, now);
   const valueTone = window.status === 'tight' || window.status === 'over' || window.status === 'exhausted'
     ? STATUS_TONE[window.status]
     : window.status !== 'ok' && window.usedPercent !== null && window.usedPercent >= 50

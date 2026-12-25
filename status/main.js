@@ -1783,6 +1783,8 @@ ${GUEST_UI_LOOK_CSS}`;
     interval: 10,
     /** Gaps in the bar where each day since the reset ends. */
     dayMarks: true,
+    /** Append fresh quota samples to the local history. */
+    recordHistory: true,
     /** Provider ids to show; null follows the choice in OpenChamber's Usage section. */
     providers: null,
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
@@ -1814,6 +1816,7 @@ ${GUEST_UI_LOOK_CSS}`;
       barHeight: pick(source.barHeight, BAR_HEIGHTS, DEFAULT_SETTINGS.barHeight),
       interval: pick(source.interval, INTERVALS, DEFAULT_SETTINGS.interval),
       dayMarks: typeof source.dayMarks === "boolean" ? source.dayMarks : DEFAULT_SETTINGS.dayMarks,
+      recordHistory: typeof source.recordHistory === "boolean" ? source.recordHistory : DEFAULT_SETTINGS.recordHistory,
       providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
       accountNames: normalizeNames(source.accountNames),
       hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
@@ -1909,6 +1912,8 @@ ${GUEST_UI_LOOK_CSS}`;
       interval: "Neu laden alle",
       intervalOption: (minutes) => `${minutes} Minuten`,
       intervalHint: "Jede Abfrage geht bis zum Anbieter durch. K\xFCrzere Abst\xE4nde bedeuten mehr Anfragen dort.",
+      recordHistory: "Verlauf dauerhaft speichern",
+      recordHistoryHint: "Speichert Verbrauch, Reset und Prognose lokal bei \xC4nderungen, sonst etwa st\xFCndlich. Ausschalten beendet die Aufzeichnung und beh\xE4lt bisherige Eintr\xE4ge.",
       legend: "So liest du die Leiste",
       legendItems: [
         "Volle Farbe: schon verbraucht.",
@@ -2007,6 +2012,8 @@ ${GUEST_UI_LOOK_CSS}`;
       interval: "Refresh every",
       intervalOption: (minutes) => `${minutes} minutes`,
       intervalHint: "Every reading reaches the provider. Shorter intervals mean more requests there.",
+      recordHistory: "Keep usage history",
+      recordHistoryHint: "Saves usage, reset times and forecasts locally when limits change, otherwise about once an hour. Turning this off stops recording and keeps existing entries.",
       legend: "Reading the bar",
       legendItems: [
         "Solid colour: used so far.",
@@ -2021,12 +2028,26 @@ ${GUEST_UI_LOOK_CSS}`;
   };
   var messagesFor = (locale) => String(locale ?? "").toLowerCase().startsWith("de") ? de : en;
 
+  // service/forecast.js
+  var WEEK_MS = 7 * 24 * 60 * 60 * 1e3;
+  var FIVE_HOURS_MS = 5 * 60 * 60 * 1e3;
+  var MIN_ELAPSED_MS = 24 * 60 * 60 * 1e3;
+  var WEEK_TOLERANCE_MS = 60 * 60 * 1e3;
+  var SHORT_TOLERANCE_MS = 10 * 60 * 1e3;
+  var NO_FORECAST = { elapsedPercent: null, projectedPercent: null, exhaustAt: null, forecastFrom: null };
+  var elapsedMs = ({ resetAt, windowMs }, at) => Math.max(0, windowMs - (resetAt - at));
+  var windowAt = (window2, now) => {
+    if (window2.status === "idle" || window2.usedPercent === null || window2.resetAt === null) return window2;
+    if (window2.resetAt <= now) return { ...window2, ...NO_FORECAST, status: "reset" };
+    return { ...window2, elapsedPercent: elapsedMs(window2, now) / window2.windowMs * 100 };
+  };
+
   // src/day-marks.js
   var DAY_MS = 24 * 60 * 60 * 1e3;
-  var WEEK_MS = 7 * DAY_MS;
+  var WEEK_MS2 = 7 * DAY_MS;
   var END_LEEWAY_MS = 60 * 60 * 1e3;
-  var dayFractions = (windowMs = WEEK_MS) => {
-    const length = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : WEEK_MS;
+  var dayFractions = (windowMs = WEEK_MS2) => {
+    const length = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : WEEK_MS2;
     const fractions = [];
     for (let at = DAY_MS; at < length - END_LEEWAY_MS; at += DAY_MS) fractions.push(at / length);
     return fractions;
@@ -2043,7 +2064,7 @@ ${GUEST_UI_LOOK_CSS}`;
   };
   var dayProgress = ({ usedPercent, elapsedPercent, windowMs }) => {
     if (typeof usedPercent !== "number" || typeof elapsedPercent !== "number") return null;
-    const length = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : WEEK_MS;
+    const length = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : WEEK_MS2;
     const days = Math.round(length / DAY_MS);
     return {
       day: Math.min(days, Math.floor(elapsedPercent * length / (100 * DAY_MS)) + 1),
@@ -2194,7 +2215,8 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return node;
   };
-  var renderWindow = (window2, provider, now, messages2, dayMarks) => {
+  var renderWindow = (snapshot, provider, now, messages2, dayMarks) => {
+    const window2 = windowAt(snapshot, now);
     const valueTone = window2.status === "tight" || window2.status === "over" || window2.status === "exhausted" ? STATUS_TONE[window2.status] : window2.status !== "ok" && window2.usedPercent !== null && window2.usedPercent >= 50 ? usageTone(window2.usedPercent) : null;
     let value = null;
     if (window2.usedPercent !== null) {
@@ -2551,6 +2573,11 @@ body {
     });
   });
   window.addEventListener("resize", applyScale);
+  var tick = () => {
+    if (data && !document.hidden) render();
+  };
+  setInterval(tick, 60 * 1e3);
+  document.addEventListener("visibilitychange", tick);
   new ResizeObserver(() => {
     void host.setHeight(Math.ceil(root.getBoundingClientRect().height)).catch(() => {
     });

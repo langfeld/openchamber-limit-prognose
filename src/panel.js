@@ -236,6 +236,12 @@ const render = () => {
     onChange: (id) => void save({ interval: Number(id) }),
   });
   reading.append(muted(text.intervalHint));
+  mount(reading, mountSwitch, {
+    label: text.recordHistory,
+    description: text.recordHistoryHint,
+    checked: settings.recordHistory,
+    onChange: (checked) => void save({ recordHistory: checked }),
+  });
   panel.append(reading);
 
   const legend = document.createElement('section');
