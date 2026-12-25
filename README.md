@@ -37,9 +37,18 @@ Voraussetzung ist OpenChamber 2.6.0 oder neuer, als Desktop-App oder im Browser.
 
 1. Das Repo in einen Ordner deiner Wahl klonen: `git clone https://github.com/langfeld/openchamber-limit-prognose.git`
 2. In OpenChamber: Einstellungen → Erweiterungen. Unter „Ordner, ZIP oder URL“ den Pfad eintragen oder „Ordner durchsuchen“, dann „Hinzufügen“.
-3. Bei „Limit-Prognose“ auf „Berechtigungen prüfen“ und dann „Erlauben und aktivieren“. Die Erweiterung braucht ihren lokalen Dienst.
+3. Bei „Limit-Prognose“ auf „Berechtigungen prüfen“ und dann „Erlauben und aktivieren“. Die Erweiterung braucht ihren lokalen Dienst. `python3` nutzt er nur für die Anmeldung mit Desktop-Passwort.
 
 Danach erscheint der Abschnitt „Limit-Prognose“ im Arbeitsstatus-Panel rechts.
+
+## Mit Desktop-Passwort
+
+Ist in OpenChamber ein Passwort für die Oberfläche gesetzt, braucht die Erweiterung unter Linux einmal eine Anmeldung: Öffne ihr Icon in der rechten Leiste, gib unter **OpenChamber → Desktop-Passwort** das Passwort ein und wähle **Verbinden**. Das Feld erscheint nur, wenn die Anmeldung fehlt. Ohne Passwort ist nichts einzurichten.
+
+- OpenChamber legt **Limit-Prognose** als verbundenes Gerät an. Dessen Schlüssel gilt bis zum Widerruf und hat die Rechte eines Geräts, nicht nur Leserechte für die Nutzung. Die Erweiterung liest damit nur die Nutzung und widerruft ihn beim Trennen.
+- Nur dieser Schlüssel kommt in den Linux-Schlüsselbund. Das Passwort und die kurzlebige Sitzung werden nicht gespeichert. **Zugang trennen** widerruft den Schlüssel und löscht ihn, der Verlauf bleibt erhalten.
+- Bei einem gesperrten Schlüsselbund diesen entsperren und **Verbindung prüfen** wählen. Nach einem Widerruf neu verbinden.
+- Nötig sind `python3`, `python3-gi`, `gir1.2-secret-1` und ein Schlüsselbund, etwa der von GNOME. Bevor das Passwort hinausgeht, prüft der Helfer über `/proc`, dass am lokalen Port die OpenChamber-App dieses Benutzers antwortet. Er folgt keinen Weiterleitungen und nutzt keinen Proxy.
 
 ## Einstellungen
 
@@ -47,6 +56,7 @@ Das Icon der Erweiterung in der rechten Leiste öffnet ihre Einstellungen. Jede 
 
 - **Anbieter:** Anfangs dieselbe Auswahl wie im Abschnitt „Nutzung“. Sobald du hier etwas änderst, gilt die eigene Auswahl. „Auswahl aus ‚Nutzung‘ übernehmen“ stellt das zurück. Der Abschnitt zeigt nur Anbieter, die ein Wochenlimit melden.
 - **Claude-Konten:** Bei mehreren Konten kannst du jedes einzeln ein- und ausblenden. Entferne etwa das Häkchen bei „Claude Max“, um nur dieses Konto auszublenden. Setze es wieder, um das Konto erneut zu sehen. Der Name und die Auswahl gelten für den jeweiligen Ordner, auch bei Verknüpfungen. OpenCode kann weiterhin zwischen allen Konten wechseln.
+- **Modell-Limits:** Manche Pläne haben für einzelne Modelle ein eigenes Wochenlimit, bei Claude etwa für Fable. Ohne Häkchen fehlt es im Abschnitt, der Verlauf zeichnet es weiter auf. Zur Wahl stehen die unter „Nutzung“ ausgewählten Modelle, ohne Auswahl dort alle gemeldeten. OpenChamber meldet solche Limits nur für das Konto, das es selbst liest.
 - **Leistenhöhe:** 4 px entspricht der Leiste unter „Kontext“.
 - **Tagesmarken:** schalten die Lücken für die Tage seit dem Reset ein oder aus. Ab Werk an.
 - **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.
@@ -68,27 +78,28 @@ Bei einem erfolgreichen Abruf speichert die Erweiterung den Stand des Anbieters,
 | `service/main.js` | Kleiner Dienst, den OpenChamber startet. Er liest Port und Auswahl aus `~/.config/openchamber/settings.json` und `preferences.json`, fragt die Nutzung bei OpenChamber selbst ab (`/api/quota/…`) und verwaltet die Einstellungen. |
 | `service/forecast.js` | Die Rechnung |
 | `service/claude-agent.js` | Weitere Claude-Konten: Ordner aus der Konfiguration von OpenCode, Limits aus dessen Datenbank (nur lesend, `node:sqlite`) |
+| `service/access.py` | Anmeldung mit Desktop-Passwort: Geräteschlüssel anlegen, im Schlüsselbund halten, widerrufen und damit die Nutzung lesen |
 | `service/settings.js` | Die Einstellungen und ihre erlaubten Werte |
 | `src/` | Abschnitt (`status.js`, Leiste in `render.js`, Tagesmarken in `day-marks.js`) und Einstellungs-Panel (`panel.js`). `status/main.js` und `panel/main.js` werden daraus gebaut. |
 | `daten/einstellungen.json` | Deine Einstellungen. Legt der Dienst an, gehört nicht ins Repo. |
 | `daten/verlauf.jsonl` | Optionaler lokaler Verlauf für spätere Auswertungen. Legt der Dienst an, gehört nicht ins Repo. |
-| `test/` | Tests für Rechnung, Dienst, Einstellungen, Größen und Tagesmarken |
+| `test/` | Tests für Rechnung, Dienst, Anmeldung, Einstellungen, Größen und Tagesmarken |
 | `preview/` | Vorschau ohne OpenChamber, nur zum Entwickeln |
 
-Zum Entwickeln einmal `npm install`. Nach einer Änderung an `src/`: `npm run build`. OpenChamber lädt Ordner-Erweiterungen danach von selbst neu. Tests: `npm test`.
+Zum Entwickeln einmal `npm install`. Nach einer Änderung an `src/`: `npm run build`. OpenChamber lädt Ordner-Erweiterungen danach von selbst neu. Tests: `npm test`, für die Anmeldung mit Python ab 3.11.
 
 ## Grenzen
 
 - Der Dienst nutzt OpenChamber-intern `/api/quota/…`, keine offizielle Schnittstelle für Erweiterungen. Ändert ein Update sie, zeigt der Abschnitt einen Fehler, bis die Erweiterung angepasst ist. Dasselbe gilt für die Maße des Panels (300 px breit), aus denen die Abstände errechnet werden.
 - Im Kopf eines Abschnitts erlaubt OpenChamber Erweiterungen nur Text. Deshalb steht dort das Zeichen 🗘 statt des Icons aus „Nutzung“.
-- Ist in OpenChamber ein Passwort für die Oberfläche gesetzt, verlangt OpenChamber eine Anmeldung, und der Dienst bekommt keine Werte.
+- Mit einem Passwort für die Oberfläche bekommt der Dienst nur Werte, wenn er sich anmelden kann. Das geht mit der Desktop-App unter Linux, unter Windows und macOS nicht.
 - Jede Abfrage geht bis zum Anbieter durch. Der Dienst hält Antworten deshalb 5 Minuten vor und lädt auf 🗘 höchstens alle 30 Sekunden neu.
 - Weitere Claude-Konten liest die Erweiterung aus der Datenbank von OpenCode (`~/.local/share/opencode/opencode.db`) und dem Speicher seines Claude-Agent-Plugins. Beides ist OpenCodes eigenes Format, keine Schnittstelle. Ändert ein Update es, steht bei diesen Konten „Datenbank von OpenCode nicht lesbar“, bis die Erweiterung angepasst ist. Werte gibt es nur aus Antworten der letzten 8 Tage. Nutzung außerhalb von OpenCode, etwa auf claude.ai, zeigt erst die nächste Antwort über OpenCode.
 - Die Prognose rechnet linear: Verbrauch geteilt durch verstrichene Zeit. Eine ähnliche Prognose hat OpenChamber im August 2026 wegen schlechter Treffer nicht wieder aufgenommen (#2942). Der Verlauf in `daten/` soll zeigen, wie gut diese hier bei dir trifft.
 
 ## Entfernen
 
-Einstellungen → Erweiterungen → Limit-Prognose → Entfernen. Der Ordner bleibt dabei liegen.
+Mit Desktop-Passwort zuerst in den Einstellungen der Erweiterung **Zugang trennen** wählen, sonst bleibt ihr Geräteschlüssel gültig. Dann Einstellungen → Erweiterungen → Limit-Prognose → Entfernen. Der Ordner bleibt dabei liegen.
 
 ## Fremde Bestandteile
 

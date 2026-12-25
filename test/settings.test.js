@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import { BAR_HEIGHTS, DEFAULT_SETTINGS, INTERVALS, normalizeSettings } from '../service/settings.js';
 
 describe('normalizeSettings', () => {
-  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, every account visible', () => {
-    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [] });
+  it('starts from the defaults: the Context meter\'s 4px, ten minutes, day marks, the Usage choice, every account and limit visible', () => {
+    assert.deepEqual(normalizeSettings(null), { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [], hiddenModels: [] });
     assert.deepEqual(normalizeSettings('nonsense'), normalizeSettings(undefined));
     assert.deepEqual(normalizeSettings([]), { ...DEFAULT_SETTINGS });
   });
@@ -13,10 +13,10 @@ describe('normalizeSettings', () => {
   it('keeps allowed values and replaces the others with defaults', () => {
     assert.deepEqual(
       normalizeSettings({ barHeight: 6, interval: 30, dayMarks: false, recordHistory: false, providers: ['claude'], accountNames: { '~/.claude': 'Pro' } }),
-      { barHeight: 6, interval: 30, dayMarks: false, recordHistory: false, providers: ['claude'], accountNames: { '~/.claude': 'Pro' }, hiddenAccounts: [] },
+      { barHeight: 6, interval: 30, dayMarks: false, recordHistory: false, providers: ['claude'], accountNames: { '~/.claude': 'Pro' }, hiddenAccounts: [], hiddenModels: [] },
     );
     assert.deepEqual(
-      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', recordHistory: 'false', providers: 'claude', accountNames: ['Pro'], hiddenAccounts: 'all' }),
+      normalizeSettings({ barHeight: '4', interval: 1, dayMarks: 'off', recordHistory: 'false', providers: 'claude', accountNames: ['Pro'], hiddenAccounts: 'all', hiddenModels: 'Fable' }),
       DEFAULT_SETTINGS,
     );
   });
@@ -47,6 +47,11 @@ describe('normalizeSettings', () => {
   it('keeps only distinct account folders in the hidden list', () => {
     const hiddenAccounts = ['~/.claude-2', 'Max', '~/.claude-2', 7, null, '/opt/claude', '~/bad\0path'];
     assert.deepEqual(normalizeSettings({ hiddenAccounts }).hiddenAccounts, ['~/.claude-2', '/opt/claude']);
+  });
+
+  it('keeps only distinct limits of single models in the hidden list, whatever the model is called', () => {
+    const hiddenModels = ['claude/Fable', 'Fable', 'claude/Fable', 'google/gemini/pro', 'claude/', '/Fable', 7, 'claude/bad\0name'];
+    assert.deepEqual(normalizeSettings({ hiddenModels }).hiddenModels, ['claude/Fable', 'google/gemini/pro']);
   });
 
   it('cleans the provider list', () => {

@@ -9,7 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { unified, writeOpenCodeDatabase } from './opencode-db.js';
@@ -21,7 +21,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const READ_BUDGET_MS = 1500;
 const REFRESH_MIN_MS = 300;
 const SETTINGS_WAIT_MS = 400;
-const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [] };
+const DEFAULTS = { barHeight: 4, interval: 10, dayMarks: true, recordHistory: true, providers: null, accountNames: {}, hiddenAccounts: [], hiddenModels: [] };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,6 +43,7 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
+  if (behavior.protected) return reply(401, { error: 'sign in' });
   const resetAt = behavior.resetAt ?? Date.now() + WEEK / 2;
   const weekly = (usedPercent) => ({ usedPercent, windowSeconds: 604800, resetAt });
   if (req.url === '/api/quota/providers') return reply(200, { providers: behavior.configured });
@@ -62,6 +63,8 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
     });
   }
   if (req.url === '/api/quota/codex') return reply(500, { error: 'boom' });
+  // Limits of single models only, under names that hold a slash themselves.
+  if (req.url === '/api/quota/google') return reply(200, { providerId: 'google', providerName: 'Google', ok: true, configured: true, usage: { models: { 'gemini/pro': { windows: { '7d': weekly(20) } } } } });
   if (req.url === '/api/quota/opencode-go') {
     await pause(READ_BUDGET_MS * 2);
     return reply(200, { providerId: 'opencode-go', providerName: 'OpenCode Go', ok: true, configured: true, usage: { windows: { weekly: weekly(10) } } });
@@ -72,6 +75,7 @@ const fakeOpenChamber = http.createServer(async (req, res) => {
 
 let home;
 let dataDir;
+let accessScript;
 let settingsFile;
 let preferencesFile;
 let openChamberPort;
@@ -96,6 +100,7 @@ const refresh = async () => {
 before(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'limit-prognose-'));
   dataDir = path.join(home, 'daten');
+  accessScript = path.join(home, 'access.py');
   settingsFile = path.join(home, '.config', 'openchamber', 'settings.json');
   preferencesFile = path.join(home, '.config', 'openchamber', 'preferences.json');
   await fs.mkdir(path.dirname(settingsFile), { recursive: true });
@@ -109,6 +114,7 @@ before(async () => {
       OPENCHAMBER_SERVICE_PORT: String(servicePort),
       OPENCHAMBER_SERVICE_TOKEN: TOKEN,
       LIMIT_PROGNOSE_DATA_DIR: dataDir,
+      LIMIT_PROGNOSE_ACCESS: accessScript,
       LIMIT_PROGNOSE_READ_BUDGET_MS: String(READ_BUDGET_MS),
       LIMIT_PROGNOSE_REFRESH_MIN_MS: String(REFRESH_MIN_MS),
       LIMIT_PROGNOSE_SETTINGS_WAIT_MS: String(SETTINGS_WAIT_MS),
@@ -400,6 +406,153 @@ describe('settings', () => {
     assert.deepEqual(chosen.body.providers.map((provider) => [provider.id, provider.selected]), [['claude', false], ['codex', false], ['opencode-go', true]]);
     // Without several Claude Agent accounts in OpenCode's config there are none to name.
     assert.deepEqual(chosen.body.claudeAccounts, []);
+  });
+
+  it('hides the limit of a single model from the cached reading, but keeps recording it', async () => {
+    const windows = async () => (await askJson('GET', '/forecast')).body.providers[0].windows.map((window) => window.key);
+    await refresh();
+    const before = hits.get('/api/quota/claude');
+    await askJson('PUT', '/settings', { ...DEFAULTS, hiddenModels: ['claude/Fable'] });
+    assert.deepEqual(await windows(), ['window-7d']);
+    await askJson('PUT', '/settings', DEFAULTS);
+    assert.deepEqual(await windows(), ['window-7d', 'model-Fable-7d']);
+    assert.equal(hits.get('/api/quota/claude'), before);
+
+    await askJson('PUT', '/settings', { ...DEFAULTS, hiddenModels: ['claude/Fable'] });
+    const history = path.join(dataDir, 'verlauf.jsonl');
+    const recorded = await fs.readFile(history, 'utf8');
+    behavior.claudeUsed = 47;
+    await refresh();
+    const added = (await fs.readFile(history, 'utf8')).slice(recorded.length).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(added.map((row) => row.window), ['window-7d', 'model-Fable-7d']);
+  });
+
+  it('offers the limits of single models it read, hidden ones for good, and tells the settings page once', async () => {
+    const limits = async () => (await askJson('GET', '/providers')).body.modelLimits;
+    const version = async () => (await askJson('GET', '/settings')).body.version;
+    const [fable, opus] = ['Fable', 'Opus'].map((model) => ({ key: `claude/${model}`, provider: 'Claude', model }));
+    await refresh();
+    assert.deepEqual(await limits(), [fable]);
+    await askJson('PUT', '/settings', { ...DEFAULTS, hiddenModels: ['claude/Fable'] });
+    // As after another choice in the Usage section.
+    await writeJson(preferencesFile, { version: 1, fields: { usageSelectedModels: { value: { claude: ['Opus'] } } } });
+    const before = await version();
+    await refresh();
+    const told = await version();
+    assert.ok(told > before);
+    assert.deepEqual(await limits(), [fable, opus]);
+    await refresh();
+    assert.equal(await version(), told);
+  });
+
+  it('leaves out a provider whose limits are all hidden, and says why nothing is left', async () => {
+    behavior.configured = ['google'];
+    const settings = { ...DEFAULTS, providers: ['google'] };
+    await askJson('PUT', '/settings', settings);
+    assert.deepEqual((await askJson('GET', '/forecast')).body.providers.map(({ id }) => id), ['google']);
+    await askJson('PUT', '/settings', { ...settings, hiddenModels: ['google/gemini/pro'] });
+    const { body } = await askJson('GET', '/forecast');
+    assert.deepEqual([body.providers, body.allHidden], [[], true]);
+    const { body: choices } = await askJson('GET', '/providers');
+    assert.deepEqual(choices.modelLimits.filter(({ provider }) => provider === 'Google'), [
+      { key: 'google/gemini/pro', provider: 'Google', model: 'gemini/pro' },
+    ]);
+  });
+});
+
+describe('sign-in with a desktop password', () => {
+  const HELPER = `
+import json, os, sys, time
+from pathlib import Path
+connected = Path.home() / "connected"
+assert "OPENCHAMBER_SERVICE_TOKEN" not in os.environ
+args = sys.argv[1:]
+if args == ["connect"]:
+    if sys.stdin.buffer.read().decode() != " Beispiel ü ":
+        print(json.dumps({"error": "password"}))
+        sys.exit()
+    connected.touch()
+    data = {"ok": True}
+elif args == ["disconnect"]:
+    connected.unlink()
+    data = {"ok": True}
+elif not connected.exists():
+    print(json.dumps({"error": "denied"}))
+    sys.exit()
+elif args == ["read", "providers"]:
+    data = {"providers": ["claude"]}
+else:
+    assert args == ["read", "claude"]
+    now = int(time.time() * 1000)
+    window = {"usedPercent": 19, "resetAt": now + 3600000, "windowSeconds": 604800}
+    data = {"ok": True, "providerId": "claude", "fetchedAt": now, "usage": {"windows": {"7d": window}}}
+print(json.dumps({"data": data}))
+`;
+
+  beforeEach(async () => {
+    behavior.protected = true;
+    await fs.writeFile(accessScript, HELPER);
+  });
+
+  afterEach(async () => {
+    await fs.rm(accessScript, { force: true });
+  });
+
+  it('connects once over stdin, tells waiting pages, and revokes even a cached forecast on disconnect', async () => {
+    const password = ' Beispiel ü ';
+    assert.equal((await ask('/connect', null, { method: 'POST' })).status, 401);
+    assert.equal((await askJson('GET', '/providers')).body.error, 'denied');
+    const before = (await askJson('GET', '/settings')).body;
+    assert.equal((await askJson('POST', '/connect', { password: 'wrong' })).body.error, 'password');
+    assert.deepEqual((await askJson('GET', '/settings')).body, before);
+    const waiting = askJson('GET', `/settings/wait?since=${before.version}`);
+    const login = await askJson('POST', '/connect', { password });
+    assert.equal(login.status, 200);
+    assert.ok(login.body.accessVersion > before.accessVersion);
+    assert.deepEqual((await waiting).body, login.body);
+    assert.ok(!JSON.stringify(login.body).includes(password));
+    assert.equal((await askJson('GET', '/providers')).body.connected, true);
+    const live = (await askJson('GET', '/forecast')).body;
+    assert.equal(live.providers[0].windows[0].usedPercent, 19);
+    for (const name of ['einstellungen.json', 'verlauf.jsonl']) {
+      assert.ok(!(await fs.readFile(path.join(dataDir, name), 'utf8')).includes(password));
+    }
+    assert.equal((await ask('/disconnect', null, { method: 'POST' })).status, 401);
+    assert.equal((await askJson('POST', '/disconnect')).status, 200);
+    assert.equal((await askJson('GET', '/forecast')).body.error, 'denied');
+  });
+
+  it('names a helper that does not start', async () => {
+    await fs.rm(accessScript);
+    assert.deepEqual(await askJson('GET', '/providers'), { status: 502, body: { error: 'helper' } });
+  });
+
+  it('starts no helper outside Linux and says so', async () => {
+    const port = await freePort();
+    const elsewhere = spawn(process.execPath, ['--import', 'data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})', SERVICE], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: home,
+        OPENCHAMBER_SERVICE_PORT: String(port),
+        OPENCHAMBER_SERVICE_TOKEN: TOKEN,
+        LIMIT_PROGNOSE_DATA_DIR: dataDir,
+        LIMIT_PROGNOSE_ACCESS: accessScript,
+      },
+      stdio: 'ignore',
+    });
+    try {
+      let answered = null;
+      for (let attempt = 0; attempt < 50 && !answered; attempt++) {
+        try {
+          answered = await fetch(`http://127.0.0.1:${port}/forecast`, { headers: { authorization: `Bearer ${TOKEN}` } });
+        } catch {
+          await pause(100);
+        }
+      }
+      assert.deepEqual([answered?.status, await answered?.json()], [502, { error: 'unsupported' }]);
+    } finally {
+      elsewhere.kill();
+    }
   });
 });
 

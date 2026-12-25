@@ -1790,13 +1790,17 @@ ${GUEST_UI_LOOK_CSS}`;
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
     accountNames: Object.freeze({}),
     /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
-    hiddenAccounts: Object.freeze([])
+    hiddenAccounts: Object.freeze([]),
+    /** Hidden limits of single models, by `modelKey`. The history keeps them. */
+    hiddenModels: Object.freeze([])
   });
   var PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
   var PROVIDERS_MAX = 64;
   var ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
   var ACCOUNT_NAME_MAX = 40;
   var ACCOUNTS_MAX = 16;
+  var MODEL_KEY = /^[a-z0-9][a-z0-9.-]{0,63}\/[^\0]{1,128}$/;
+  var MODELS_MAX = 64;
   var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
   var uniqueIds = (values, pattern, max) => [...new Set(values.filter((id) => typeof id === "string" && pattern.test(id)))].slice(0, max);
   var normalizeNames = (value) => {
@@ -1819,7 +1823,8 @@ ${GUEST_UI_LOOK_CSS}`;
       recordHistory: typeof source.recordHistory === "boolean" ? source.recordHistory : DEFAULT_SETTINGS.recordHistory,
       providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
       accountNames: normalizeNames(source.accountNames),
-      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
+      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : [],
+      hiddenModels: Array.isArray(source.hiddenModels) ? uniqueIds(source.hiddenModels, MODEL_KEY, MODELS_MAX) : []
     };
   };
 
@@ -1829,7 +1834,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "de",
     loading: "Lade Nutzungswerte \u2026",
     none: "Keiner deiner Anbieter meldet ein 7-Tage-Limit.",
-    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. Unter \u201EClaude-Konten\u201C kannst du sie wieder einblenden.",
+    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. In den Einstellungen der Erweiterung kannst du sie wieder einblenden.",
     windows: { "5h": "5-Stunden-Limit", "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
     active: "aktiv",
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
@@ -1889,10 +1894,24 @@ ${GUEST_UI_LOOK_CSS}`;
       port: "Der lokale Port von OpenChamber ist unbekannt.",
       unreachable: "OpenChamber antwortet nicht. Ein neuer Versuch folgt.",
       timeout: "OpenChamber antwortet zu langsam. Ein neuer Versuch folgt.",
-      denied: "OpenChamber verlangt eine Anmeldung. Ist ein Passwort f\xFCr die Oberfl\xE4che gesetzt?",
+      denied: "\xD6ffne rechts \u201ELimit-Prognose\u201C und verbinde OpenChamber mit deinem Desktop-Passwort.",
+      unsupported: "OpenChamber verlangt eine Anmeldung. Ist ein Passwort f\xFCr die Oberfl\xE4che gesetzt? Anmelden kann sich die Erweiterung nur unter Linux.",
+      password: "OpenChamber hat das Desktop-Passwort abgelehnt. Bitte erneut eingeben.",
+      keyring: "Der Linux-Schl\xFCsselbund ist gesperrt oder nicht verf\xFCgbar. Bitte entsperren und erneut pr\xFCfen.",
+      packages: "F\xFCr die Anmeldung fehlen Pakete: python3-gi und gir1.2-secret-1.",
+      desktop: "Der lokale OpenChamber-Desktop konnte nicht best\xE4tigt werden. Bitte OpenChamber neu starten.",
+      helper: "Die Anmeldehilfe der Erweiterung startet nicht. Ist Python 3 installiert?",
+      busy: "Die Verbindung wird gerade ge\xE4ndert.",
+      rate: "Zu viele Anfragen. Bitte etwas warten und erneut versuchen.",
       failed: "Die Nutzungswerte sind nicht abrufbar. Ein neuer Versuch folgt."
     },
     panel: {
+      password: "Desktop-Passwort",
+      connect: "Verbinden",
+      disconnect: "Zugang trennen",
+      retry: "Verbindung pr\xFCfen",
+      accessHint: "Mit Desktop-Passwort braucht die Prognose einmal eine Anmeldung. Im Linux-Schl\xFCsselbund bleibt nur der widerrufbare Ger\xE4teschl\xFCssel. Er gilt f\xFCr OpenChamber insgesamt.",
+      connected: "Die Prognose ist \xFCber den Linux-Schl\xFCsselbund verbunden.",
       intro: "Einstellungen f\xFCr den Abschnitt \u201ELimit-Prognose\u201C im Arbeitsstatus-Panel. \xC4nderungen gelten sofort.",
       providers: "Anbieter",
       providersHint: "Der Abschnitt zeigt davon nur Anbieter, die ein 7-Tage-Limit melden.",
@@ -1903,6 +1922,8 @@ ${GUEST_UI_LOOK_CSS}`;
       accounts: "Claude-Konten",
       accountsHint: "Ist \u201EClaude\u201C oben ausgew\xE4hlt, erscheinen hier angehakte Konten in der Prognose. OpenCode kann weiterhin alle Konten nutzen.",
       accountPlaceholder: "Name, etwa Max",
+      modelLimits: "Modell-Limits",
+      modelLimitsHint: "Eigene Wochenlimits einzelner Modelle. Ohne H\xE4kchen fehlen sie in der Prognose, der Verlauf l\xE4uft weiter.",
       display: "Darstellung",
       barHeight: "Leistenh\xF6he",
       barHeightOption: (px) => px === 4 ? `${px} px, wie \u201EKontext\u201C` : `${px} px`,
@@ -1930,7 +1951,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "en",
     loading: "Loading usage \u2026",
     none: "None of your providers reports a 7-day limit.",
-    allHidden: "All entries are hidden. Show them again under \u201CClaude accounts\u201D.",
+    allHidden: "All entries are hidden. Show them again in the extension settings.",
     windows: { "5h": "5-Hour Limit", "7d": "7-Day Limit", weekly: "Weekly" },
     active: "active",
     activeHint: "New requests from OpenCode run on this account right now.",
@@ -1989,10 +2010,24 @@ ${GUEST_UI_LOOK_CSS}`;
       port: "The local port of OpenChamber is unknown.",
       unreachable: "OpenChamber does not answer. It will try again.",
       timeout: "OpenChamber answers too slowly. It will try again.",
-      denied: "OpenChamber asks for a sign-in. Is a UI password set?",
+      denied: "Open \u201CLimit-Prognose\u201D in the right sidebar and connect with your OpenChamber desktop password.",
+      unsupported: "OpenChamber asks for a sign-in. Is a UI password set? The extension can only sign in on Linux.",
+      password: "OpenChamber rejected the desktop password. Please enter it again.",
+      keyring: "The Linux keyring is locked or unavailable. Unlock it and check the connection again.",
+      packages: "Signing in needs two missing packages: python3-gi and gir1.2-secret-1.",
+      desktop: "Could not verify the local OpenChamber desktop. Please restart OpenChamber.",
+      helper: "The sign-in helper of the extension does not start. Is Python 3 installed?",
+      busy: "Another connection change is in progress.",
+      rate: "Too many requests. Please wait a while and try again.",
       failed: "The usage cannot be read. It will try again."
     },
     panel: {
+      password: "Desktop password",
+      connect: "Connect",
+      disconnect: "Disconnect",
+      retry: "Check connection",
+      accessHint: "With a desktop password the forecast needs to sign in once. Only the revocable device key stays in the Linux keyring. It grants access to all of OpenChamber.",
+      connected: "The forecast is connected through the Linux keyring.",
       intro: "Settings for the Limit-Prognose section in the Work Status panel. Changes apply at once.",
       providers: "Providers",
       providersHint: "The section shows only those that report a 7-day limit.",
@@ -2003,6 +2038,8 @@ ${GUEST_UI_LOOK_CSS}`;
       accounts: "Claude accounts",
       accountsHint: "When Claude is selected above, checked accounts appear in the forecast. OpenCode can still use all accounts.",
       accountPlaceholder: "Name, such as Max",
+      modelLimits: "Model limits",
+      modelLimitsHint: "Separate weekly limits of single models. Unchecked ones leave the forecast, the history keeps them.",
       display: "Display",
       barHeight: "Bar height",
       barHeightOption: (px) => px === 4 ? `${px} px, like Context` : `${px} px`,
@@ -2094,6 +2131,11 @@ ${GUEST_UI_LOOK_CSS}`;
     return weekdayTime(ms, messages2);
   };
   var formatStamp = (ms, now, messages2) => sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages2) : weekdayTime(ms, messages2);
+  var displayModelName = (name) => {
+    const slash = name.indexOf("/");
+    if (slash !== -1 && ["gemini", "antigravity"].includes(name.slice(0, slash))) return name.slice(slash + 1);
+    return name;
+  };
   var formatDuration = (ms, messages2) => messages2.duration(Math.max(1, Math.round(ms / 36e5)));
 
   // src/logos.js
@@ -2121,11 +2163,6 @@ ${GUEST_UI_LOOK_CSS}`;
     const node = el2("span", "lp-toned", text);
     node.dataset.tone = tone2;
     return node;
-  };
-  var displayModelName = (name) => {
-    const slash = name.indexOf("/");
-    if (slash !== -1 && ["gemini", "antigravity"].includes(name.slice(0, slash))) return name.slice(slash + 1);
-    return name;
   };
   var windowLabel = (window2, messages2) => {
     const label = messages2.windows[window2.label] ?? window2.label;
@@ -2398,6 +2435,7 @@ body {
   var messages = messagesFor("de");
   var settings = normalizeSettings(null);
   var settingsVersion = 0;
+  var accessVersion = 0;
   var data = null;
   var problem = null;
   var loading = true;
@@ -2488,6 +2526,7 @@ body {
   };
   var load = async (refresh) => {
     const seq = ++requested;
+    const access = accessVersion;
     inFlight += 1;
     publishControls();
     render();
@@ -2508,10 +2547,15 @@ body {
       failure = "service";
     }
     inFlight -= 1;
+    if (access !== accessVersion) {
+      publishControls();
+      return;
+    }
     if (answer && (!data || answer.fetchedAt > data.fetchedAt || answer.fetchedAt === data.fetchedAt && seq > settled)) data = answer;
     if (seq > settled) {
       settled = seq;
       problem = failure;
+      if (["denied", "keyring", "packages", "desktop", "helper"].includes(failure)) data = null;
       failures = troubled() ? failures + 1 : 0;
     }
     loading = false;
@@ -2519,15 +2563,24 @@ body {
     render();
     schedule();
   };
-  var applySettings = (version, next) => {
+  var applySettings = (version, next, access = 0) => {
     if (version <= settingsVersion) return;
     const previous = settings;
+    const accessChanged = access !== accessVersion;
+    accessVersion = access;
     settingsVersion = version;
     settings = normalizeSettings(next);
     applyScale();
     if (!started) return;
-    const readingChanged = JSON.stringify(previous.providers) !== JSON.stringify(settings.providers) || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames);
-    if (readingChanged || JSON.stringify(previous.hiddenAccounts) !== JSON.stringify(settings.hiddenAccounts)) {
+    if (accessChanged) {
+      data = problem = null;
+      loading = true;
+      void load(true);
+      return;
+    }
+    const changed = (key) => JSON.stringify(previous[key]) !== JSON.stringify(settings[key]);
+    const readingChanged = changed("providers") || changed("accountNames");
+    if (readingChanged || changed("hiddenAccounts") || changed("hiddenModels")) {
       void load(readingChanged);
       return;
     }
@@ -2538,7 +2591,7 @@ body {
     const result = await host.serviceRequest({ method: "GET", path, query });
     const body = JSON.parse(result.body);
     if (result.status !== 200 || typeof body?.version !== "number") throw new Error("settings unavailable");
-    applySettings(body.version, body.settings);
+    applySettings(body.version, body.settings, body.accessVersion);
   };
   var followSettings = async () => {
     for (; ; ) {

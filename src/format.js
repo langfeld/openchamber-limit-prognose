@@ -1,4 +1,4 @@
-// Numbers and times written the way OpenChamber's own Usage section writes
+// Numbers, names and times written the way OpenChamber's own Usage section writes
 // them, in the language of the section's texts (`messages.locale`), so a date
 // never comes out in another language than the sentence around it.
 
@@ -32,6 +32,13 @@ export const formatMoment = (ms, now, messages) => {
 export const formatStamp = (ms, now, messages) => (
   sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages) : weekdayTime(ms, messages)
 );
+
+/** As OpenChamber's `getDisplayModelName`: an auth-source prefix is not part of the name. */
+export const displayModelName = (name) => {
+  const slash = name.indexOf('/');
+  if (slash !== -1 && ['gemini', 'antigravity'].includes(name.slice(0, slash))) return name.slice(slash + 1);
+  return name;
+};
 
 /** Whole hours, at least one, for "1 Tag 10 Std.". */
 export const formatDuration = (ms, messages) => messages.duration(Math.max(1, Math.round(ms / 3_600_000)));

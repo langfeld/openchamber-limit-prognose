@@ -8,7 +8,7 @@
 
 import { windowAt } from '../service/forecast.js';
 import { DAY_MS, dayFractions, dayMaskImage, dayProgress } from './day-marks.js';
-import { formatDuration, formatMoment, formatPercent, formatReset, formatStamp } from './format.js';
+import { displayModelName, formatDuration, formatMoment, formatPercent, formatReset, formatStamp } from './format.js';
 import { PROVIDER_LOGOS } from './logos.js';
 
 const STATUS_TONE = { ok: 'success', tight: 'warning', over: 'error', exhausted: 'error' };
@@ -38,13 +38,6 @@ const toned = (text, tone) => {
   const node = el('span', 'lp-toned', text);
   node.dataset.tone = tone;
   return node;
-};
-
-// As OpenChamber's `getDisplayModelName`: an auth-source prefix is not part of the name.
-const displayModelName = (name) => {
-  const slash = name.indexOf('/');
-  if (slash !== -1 && ['gemini', 'antigravity'].includes(name.slice(0, slash))) return name.slice(slash + 1);
-  return name;
 };
 
 const windowLabel = (window, messages) => {

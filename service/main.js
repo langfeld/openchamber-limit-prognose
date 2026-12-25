@@ -14,10 +14,15 @@
 // OpenChamber does not read follow its Claude reading, read from OpenCode's own
 // database without any token (`claude-agent.js`).
 //
+// With a desktop password OpenChamber asks for a sign-in. On Linux the user can
+// give the extension a device key for that; `access.py` keeps it in the keyring
+// and reads the usage with it.
+//
 // It also keeps the extension's settings (`daten/einstellungen.json`), tells
 // waiting pages about changes, and optionally appends quota readings and
 // forecasts to the local history (`daten/verlauf.jsonl`).
 
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -27,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { claudeAgentAccounts, listAccounts } from './claude-agent.js';
 import { buildForecast, weeklyWindowLength } from './forecast.js';
-import { normalizeSettings } from './settings.js';
+import { modelKey, normalizeSettings } from './settings.js';
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -41,9 +46,10 @@ const OPENCHAMBER_DIR = path.join(os.homedir(), '.config', 'openchamber');
 const OPENCHAMBER_SETTINGS_FILE = path.join(OPENCHAMBER_DIR, 'settings.json');
 const OPENCHAMBER_PREFERENCES_FILE = path.join(OPENCHAMBER_DIR, 'preferences.json');
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 // OpenChamber passes no such variables; the tests point them elsewhere and shorten the waits.
-const DATA_DIR = process.env.LIMIT_PROGNOSE_DATA_DIR
-  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'daten');
+const ACCESS = process.env.LIMIT_PROGNOSE_ACCESS || path.join(HERE, 'access.py');
+const DATA_DIR = process.env.LIMIT_PROGNOSE_DATA_DIR || path.join(HERE, '..', 'daten');
 const SETTINGS_FILE = path.join(DATA_DIR, 'einstellungen.json');
 const HISTORY_FILE = path.join(DATA_DIR, 'verlauf.jsonl');
 /** A refresh within this time of the last read answers from it, so clicks cannot flood the providers. */
@@ -105,27 +111,57 @@ const readOpenChamber = async () => {
   }
   const preference = (key) => (fields[key] && 'value' in fields[key] ? fields[key].value : settings[key]);
   const localPort = settings.desktopLocalPort;
-  if (!Number.isInteger(localPort) || localPort <= 0) throw new Failure('port');
+  if (!Number.isInteger(localPort) || localPort <= 0 || localPort > 65535) throw new Failure('port');
   const shownProviders = preference('usageDropdownProviders');
   const selectedModels = preference('usageSelectedModels');
   return {
-    origin: `http://127.0.0.1:${localPort}`,
+    client: { origin: `http://127.0.0.1:${localPort}`, connected: false },
     shownProviders: Array.isArray(shownProviders) ? shownProviders : null,
     selectedModels: selectedModels && typeof selectedModels === 'object' ? selectedModels : {},
   };
 };
 
-const getJson = async (origin, pathname, timeoutMs) => {
+// The helper owns the device key. Only a deliberate sign-in supplies a
+// password, on stdin, never in the command line or settings.
+const access = (args, timeoutMs, password = '') => new Promise((resolve, reject) => {
+  if (process.platform !== 'linux') return reject(new Failure('unsupported'));
+  if (timeoutMs <= 0) return reject(new Failure('timeout'));
+  const child = execFile('python3', ['-I', '-B', ACCESS, ...args], {
+    timeout: timeoutMs, maxBuffer: 2_000_000,
+    env: { HOME: os.homedir(), PATH: process.env.PATH, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR },
+  }, (error, stdout) => {
+    if (error) return reject(new Failure(error.killed ? 'timeout' : 'helper'));
+    try {
+      const { data, error: code } = JSON.parse(stdout);
+      if (code || !data || typeof data !== 'object') return reject(new Failure(code ?? 'failed'));
+      resolve(data);
+    } catch {
+      reject(new Failure('helper'));
+    }
+  });
+  child.stdin.on('error', () => reject(new Failure('helper')));
+  child.stdin.end(password);
+});
+
+const getJson = async (client, id, timeoutMs) => {
+  if (client.connected) return access(['read', id], timeoutMs);
+  const deadline = Date.now() + timeoutMs;
   let response;
   try {
-    response = await fetch(`${origin}${pathname}`, {
+    response = await fetch(`${client.origin}/api/quota/${encodeURIComponent(id)}`, {
       headers: { accept: 'application/json' },
+      redirect: 'error',
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch (error) {
     throw new Failure(error?.name === 'TimeoutError' ? 'timeout' : 'unreachable');
   }
-  if (response.status === 401 || response.status === 403) throw new Failure('denied');
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel();
+    const data = await access(['read', id], deadline - Date.now());
+    client.connected = true;
+    return data;
+  }
   let body = null;
   try {
     body = await response.json();
@@ -140,8 +176,8 @@ const getJson = async (origin, pathname, timeoutMs) => {
 };
 
 /** Configured providers in the Usage section's order. */
-const configuredProviders = async (origin, timeoutMs) => {
-  const listed = await getJson(origin, '/api/quota/providers', timeoutMs);
+const configuredProviders = async (client, timeoutMs) => {
+  const listed = await getJson(client, 'providers', timeoutMs);
   const configured = Array.isArray(listed.providers) ? listed.providers.filter((id) => typeof id === 'string') : [];
   return [
     ...PROVIDER_ORDER.filter((id) => configured.includes(id)),
@@ -173,7 +209,13 @@ const saveSettings = async (next) => {
   await fs.rename(temporary, SETTINGS_FILE);
 };
 
-const settingsAnswer = () => ({ version: settingsVersion, settings });
+let accessVersion = 0;
+const settingsAnswer = () => ({ version: settingsVersion, accessVersion, settings });
+
+const notifyPages = () => {
+  settingsVersion = Math.max(settingsVersion + 1, Date.now());
+  for (const waiter of [...settingsWaiters]) waiter();
+};
 
 /** Holds a page's request until the settings change or the wait runs out. */
 const waitForSettings = (since) => new Promise((resolve) => {
@@ -204,8 +246,8 @@ const read = async () => {
   const lastRecorded = await lastRecordedLoaded;
   const recording = settings.recordHistory;
   const deadline = Date.now() + READ_BUDGET_MS;
-  const { origin, shownProviders, selectedModels } = await readOpenChamber();
-  const configured = await configuredProviders(origin, Math.min(LIST_TIMEOUT_MS, deadline - Date.now()));
+  const { client, shownProviders, selectedModels } = await readOpenChamber();
+  const configured = await configuredProviders(client, Math.min(LIST_TIMEOUT_MS, deadline - Date.now()));
   // The extension's own choice, else the Usage section's, else every provider it knows.
   const chosen = settings.providers ?? shownProviders;
   const ids = configured.filter((id) => (chosen ? chosen.includes(id) : PROVIDER_NAMES.has(id)));
@@ -215,7 +257,7 @@ const read = async () => {
     const name = PROVIDER_NAMES.get(id) ?? id;
     let failure;
     try {
-      const result = await getJson(origin, `/api/quota/${encodeURIComponent(id)}`, deadline - Date.now());
+      const result = await getJson(client, id, deadline - Date.now());
       if (result.configured === false) {
         lastGood.delete(id);
         return null;
@@ -234,6 +276,7 @@ const read = async () => {
     return { id, name, result: good?.result ?? null, sampledAt: good?.sampledAt ?? null, failure };
   }));
 
+  announceLimits(selectedModels);
   let shown = readings.filter(Boolean);
   if (ids.includes('claude')) shown = withClaudeAccounts(shown, await claudeAccounts());
   const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
@@ -383,36 +426,71 @@ const answer = (refresh) => {
   if (age < (refresh ? REFRESH_MIN_MS : CACHE_MS)) return Promise.resolve(cached.body);
   // A read already under way is as fresh as a new one would be.
   if (!pending) {
+    const startedWith = accessVersion;
     pending = read()
       .then((body) => {
+        if (startedWith !== accessVersion) throw new Failure('denied');
         cached = { at: Date.now(), body };
         return body;
       })
       .finally(() => {
-        pending = null;
+        if (startedWith === accessVersion) pending = null;
       });
   }
   return pending;
 };
 
-/** Filter after the cache: a hidden account can come back with its last reading, even an error. */
+/** Filter after the cache: what is hidden can come back with its last reading, even an error. */
 const visibleForecast = (forecast) => {
-  if (!settings.hiddenAccounts.length) return forecast;
-  const providers = forecast.providers.filter(({ accountKey }) => !settings.hiddenAccounts.includes(accountKey));
+  const { hiddenAccounts, hiddenModels } = settings;
+  if (!hiddenAccounts.length && !hiddenModels.length) return forecast;
+  const providers = forecast.providers
+    .filter(({ accountKey }) => !hiddenAccounts.includes(accountKey))
+    .map((provider) => ({
+      ...provider,
+      windows: provider.windows.filter(({ model }) => model === null || !hiddenModels.includes(modelKey(provider.id, model))),
+    }))
+    .filter((provider) => provider.windows.length > 0 || provider.error);
   return { ...forecast, providers, allHidden: providers.length === 0 && forecast.providers.length > 0 };
+};
+
+/** Limits of single models in the last readings, and hidden ones they no longer report, so those can be shown again. */
+const modelLimits = (selectedModels) => {
+  const readings = [...lastGood].map(([id, { result, sampledAt }]) => ({ id, name: PROVIDER_NAMES.get(id), result, sampledAt }));
+  const keys = new Set(settings.hiddenModels);
+  for (const { id, windows } of buildForecast({ readings, selectedModels, now: Date.now() }).providers) {
+    for (const { model } of windows) if (model !== null) keys.add(modelKey(id, model));
+  }
+  return [...keys].sort().map((key) => {
+    const [id] = key.split('/', 1);
+    return { key, provider: PROVIDER_NAMES.get(id) ?? id, model: key.slice(id.length + 1) };
+  });
+};
+
+let announced = null;
+/** The settings page lists limits it knows from readings only; it asks again when they change. */
+const announceLimits = (selectedModels) => {
+  const weekly = [...lastGood].map(([id, { result }]) => [id, hasWeeklyWindow(result)]);
+  const next = JSON.stringify([weekly, modelLimits(selectedModels)]);
+  if (next === announced) return;
+  announced = next;
+  notifyPages();
 };
 
 /**
  * Providers for the settings page: configured ones the Usage section knows,
- * which are shown, which report a weekly window; and OpenCode's Claude Agent
- * accounts with their names, when there are several.
+ * which are shown, which report a weekly window; the limits of single models;
+ * and OpenCode's Claude Agent accounts with their names, when there are several.
  */
 const providerChoices = async () => {
-  const { origin, shownProviders } = await readOpenChamber();
-  const configured = await configuredProviders(origin, LIST_TIMEOUT_MS);
+  await lastRecordedLoaded;
+  const { client, shownProviders, selectedModels } = await readOpenChamber();
+  const configured = await configuredProviders(client, LIST_TIMEOUT_MS);
   const chosen = settings.providers ?? shownProviders;
   return {
+    connected: client.connected,
     claudeAccounts: listAccounts(os.homedir(), settings.accountNames),
+    modelLimits: modelLimits(selectedModels),
     following: settings.providers === null,
     providers: configured
       .filter((id) => PROVIDER_NAMES.has(id) || chosen?.includes(id))
@@ -458,8 +536,37 @@ const readBody = (req) => new Promise((resolve, reject) => {
 
 const failureCode = (error) => (error instanceof Failure ? error.code : 'failed');
 
+let connecting = false;
+const changeAccess = async (action, password) => {
+  if (connecting) return [409, { error: 'busy' }];
+  connecting = true;
+  try {
+    const result = await access([action], READ_BUDGET_MS, password);
+    if (result.ok !== true) throw new Failure('failed');
+    cached = pending = null;
+    accessVersion += 1;
+    notifyPages();
+    return [200, settingsAnswer()];
+  } catch (error) {
+    return [502, { error: failureCode(error) }];
+  } finally {
+    connecting = false;
+  }
+};
+
 const routes = {
   'GET /health': async () => [200, { ok: true, frame }],
+  'POST /connect': async (url, req) => {
+    let password;
+    try {
+      password = JSON.parse(await readBody(req))?.password;
+    } catch {
+      return [400, { error: 'password' }];
+    }
+    if (typeof password !== 'string' || !password || password.length > 8192) return [400, { error: 'password' }];
+    return changeAccess('connect', password);
+  },
+  'POST /disconnect': async () => changeAccess('disconnect'),
   'GET /settings': async () => [200, settingsAnswer()],
   'GET /settings/wait': async (url) => {
     await waitForSettings(Number(url.searchParams.get('since')) || 0);
@@ -478,10 +585,9 @@ const routes = {
       const readingChanged = JSON.stringify(next.providers) !== JSON.stringify(settings.providers)
         || JSON.stringify(next.accountNames) !== JSON.stringify(settings.accountNames);
       settings = next;
-      settingsVersion = Math.max(settingsVersion + 1, Date.now());
       // The next reading must show the new choice or names, also within the refresh wait.
       if (readingChanged) cached = null;
-      for (const waiter of [...settingsWaiters]) waiter();
+      notifyPages();
     });
     saving = saved.catch(() => {});
     try {

@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   accountNames: Object.freeze({}),
   /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
   hiddenAccounts: Object.freeze([]),
+  /** Hidden limits of single models, by `modelKey`. The history keeps them. */
+  hiddenModels: Object.freeze([]),
 });
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
@@ -28,6 +30,12 @@ const PROVIDERS_MAX = 64;
 const ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
 export const ACCOUNT_NAME_MAX = 40;
 const ACCOUNTS_MAX = 16;
+/** A provider id and the model's name as the provider reports it, which may hold slashes itself. */
+const MODEL_KEY = /^[a-z0-9][a-z0-9.-]{0,63}\/[^\0]{1,128}$/;
+const MODELS_MAX = 64;
+
+/** How the settings name a model's limit: `claude/Fable`. */
+export const modelKey = (providerId, model) => `${providerId}/${model}`;
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
 
@@ -60,5 +68,6 @@ export const normalizeSettings = (value) => {
     providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
     accountNames: normalizeNames(source.accountNames),
     hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : [],
+    hiddenModels: Array.isArray(source.hiddenModels) ? uniqueIds(source.hiddenModels, MODEL_KEY, MODELS_MAX) : [],
   };
 };

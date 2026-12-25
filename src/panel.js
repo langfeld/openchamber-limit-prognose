@@ -6,6 +6,7 @@ import { connectHost } from '@openchamber/sdk';
 import { applyHostReady, mountButton, mountCheckbox, mountSelect, mountSwitch, mountTextField } from '@openchamber/sdk/ui';
 
 import { ACCOUNT_NAME_MAX, BAR_HEIGHTS, INTERVALS, normalizeSettings } from '../service/settings.js';
+import { displayModelName } from './format.js';
 import { messagesFor } from './i18n.js';
 import { BODY_TEXT_REM, hostRootPx } from './text-scale.js';
 
@@ -37,9 +38,11 @@ document.head.append(style);
 let messages = messagesFor('de');
 let settings = normalizeSettings(null);
 let version = 0;
-/** `{ following, providers, claudeAccounts }` from the service, or `{ error }`. */
+/** `{ connected, following, providers, claudeAccounts, modelLimits }` from the service, or `{ error }`. */
 let choices = null;
 let note = null;
+let connecting = false;
+let accessError = null;
 let booted = false;
 let handles = [];
 /** Account names typed but not saved yet, and the wait before saving them. */
@@ -107,11 +110,12 @@ const queueName = (key, value) => {
   nameTimer = setTimeout(() => void save(), NAME_SAVE_MS);
 };
 
-const toggleAccount = (key, checked) => {
-  const hidden = new Set(settings.hiddenAccounts);
+/** `list` is the setting that holds what is hidden: `hiddenAccounts` or `hiddenModels`. */
+const toggleHidden = (list, key, checked) => {
+  const hidden = new Set(settings[list]);
   if (checked) hidden.delete(key);
   else hidden.add(key);
-  void save({ hiddenAccounts: [...hidden] });
+  void save({ [list]: [...hidden] });
 };
 
 const toggleProvider = (id, checked) => {
@@ -145,12 +149,81 @@ const mount = (parent, mountFn, props) => {
   return handle;
 };
 
+const changeAccess = async (path, body) => {
+  if (connecting) return;
+  connecting = true;
+  accessError = null;
+  render();
+  try {
+    if (path) accept(await request('POST', path, body));
+    await loadProviders();
+  } catch (error) {
+    accessError = error.code ?? 'service';
+  } finally {
+    connecting = false;
+    render();
+  }
+};
+
+const accessSection = (text) => {
+  const section = document.createElement('section');
+  section.className = 'lp-group';
+  section.append(heading('h2', 'OpenChamber'));
+  if (choices.connected) {
+    section.append(muted(text.connected));
+    mount(section, mountButton, {
+      label: text.disconnect, variant: 'outline', size: 'sm', loading: connecting,
+      onClick: () => void changeAccess('/disconnect'),
+    });
+  } else {
+    if (choices.error === 'denied') {
+      section.append(muted(text.accessHint));
+      // The value lives only in this field until submit. It never enters the
+      // settings object, the name autosave or the settings change feed.
+      const field = mount(section, mountTextField, {
+        label: text.password, value: '', password: true, disabled: connecting,
+        onChange: (value) => button.update({ disabled: !value }),
+      });
+      const input = section.querySelector('input');
+      input.autocomplete = 'off';
+      const submit = () => {
+        const password = input.value;
+        if (!password || connecting) return;
+        field.update({ value: '' });
+        void changeAccess('/connect', { password });
+      };
+      const button = mount(section, mountButton, {
+        label: text.connect, size: 'sm', disabled: true, loading: connecting, onClick: submit,
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          submit();
+        }
+      });
+    } else {
+      section.append(muted(reason(choices.error), 'lp-error'));
+    }
+    mount(section, mountButton, {
+      label: text.retry, size: 'sm', variant: 'outline', disabled: connecting, onClick: () => void changeAccess(),
+    });
+  }
+  if (accessError) {
+    const error = muted(reason(accessError), 'lp-error');
+    error.setAttribute('role', 'alert');
+    section.append(error);
+  }
+  return section;
+};
+
 const render = () => {
   for (const handle of handles) handle.dispose();
   handles = [];
   const text = messages.panel;
   const panel = document.createElement('div');
   panel.className = 'lp-panel';
+  const needsAccess = ['denied', 'keyring', 'packages', 'helper', 'desktop'].includes(choices?.error);
+  if (needsAccess || choices?.connected) panel.append(accessSection(text));
 
   // The rail panel's own header already carries the name.
   const top = document.createElement('div');
@@ -177,7 +250,7 @@ const render = () => {
     if (choices.following) providers.append(muted(text.following));
     else mount(providers, mountButton, { label: text.followUsage, variant: 'outline', size: 'sm', onClick: () => void save({ providers: null }) });
   }
-  panel.append(providers);
+  if (!needsAccess) panel.append(providers);
 
   // Only when OpenCode runs Claude Agent on more than one login.
   const accounts = choices?.claudeAccounts ?? [];
@@ -193,7 +266,7 @@ const render = () => {
       const checkbox = mount(group, mountCheckbox, {
         label: label(names[key]),
         checked: !settings.hiddenAccounts.includes(key),
-        onChange: (checked) => toggleAccount(key, checked),
+        onChange: (checked) => toggleHidden('hiddenAccounts', key, checked),
       });
       mount(group, mountTextField, {
         label: key,
@@ -205,6 +278,21 @@ const render = () => {
         },
       });
       section.append(group);
+    }
+    panel.append(section);
+  }
+
+  const limits = choices?.modelLimits ?? [];
+  if (limits.length > 0) {
+    const section = document.createElement('section');
+    section.className = 'lp-group';
+    section.append(heading('h2', text.modelLimits), muted(text.modelLimitsHint));
+    for (const { key, provider, model } of limits) {
+      mount(section, mountCheckbox, {
+        label: `${provider} · ${displayModelName(model)}`,
+        checked: !settings.hiddenModels.includes(key),
+        onChange: (checked) => toggleHidden('hiddenModels', key, checked),
+      });
     }
     panel.append(section);
   }

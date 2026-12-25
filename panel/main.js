@@ -2284,13 +2284,17 @@ ${GUEST_UI_LOOK_CSS}`;
     /** Names of Claude Agent accounts by folder (`~/.claude`), shown after "Claude". */
     accountNames: Object.freeze({}),
     /** Hidden Claude accounts by the same real folder, independent of the provider choice. */
-    hiddenAccounts: Object.freeze([])
+    hiddenAccounts: Object.freeze([]),
+    /** Hidden limits of single models, by `modelKey`. The history keeps them. */
+    hiddenModels: Object.freeze([])
   });
   var PROVIDER_ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
   var PROVIDERS_MAX = 64;
   var ACCOUNT_KEY = /^(~\/|\/)[^\0]{0,255}$/;
   var ACCOUNT_NAME_MAX = 40;
   var ACCOUNTS_MAX = 16;
+  var MODEL_KEY = /^[a-z0-9][a-z0-9.-]{0,63}\/[^\0]{1,128}$/;
+  var MODELS_MAX = 64;
   var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
   var uniqueIds = (values, pattern, max) => [...new Set(values.filter((id) => typeof id === "string" && pattern.test(id)))].slice(0, max);
   var normalizeNames = (value) => {
@@ -2313,8 +2317,16 @@ ${GUEST_UI_LOOK_CSS}`;
       recordHistory: typeof source.recordHistory === "boolean" ? source.recordHistory : DEFAULT_SETTINGS.recordHistory,
       providers: Array.isArray(source.providers) ? uniqueIds(source.providers, PROVIDER_ID, PROVIDERS_MAX) : null,
       accountNames: normalizeNames(source.accountNames),
-      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : []
+      hiddenAccounts: Array.isArray(source.hiddenAccounts) ? uniqueIds(source.hiddenAccounts, ACCOUNT_KEY, ACCOUNTS_MAX) : [],
+      hiddenModels: Array.isArray(source.hiddenModels) ? uniqueIds(source.hiddenModels, MODEL_KEY, MODELS_MAX) : []
     };
+  };
+
+  // src/format.js
+  var displayModelName = (name) => {
+    const slash = name.indexOf("/");
+    if (slash !== -1 && ["gemini", "antigravity"].includes(name.slice(0, slash))) return name.slice(slash + 1);
+    return name;
   };
 
   // src/i18n.js
@@ -2323,7 +2335,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "de",
     loading: "Lade Nutzungswerte \u2026",
     none: "Keiner deiner Anbieter meldet ein 7-Tage-Limit.",
-    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. Unter \u201EClaude-Konten\u201C kannst du sie wieder einblenden.",
+    allHidden: "Alle Eintr\xE4ge sind ausgeblendet. In den Einstellungen der Erweiterung kannst du sie wieder einblenden.",
     windows: { "5h": "5-Stunden-Limit", "7d": "7-Tage-Limit", weekly: "W\xF6chentlich" },
     active: "aktiv",
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
@@ -2383,10 +2395,24 @@ ${GUEST_UI_LOOK_CSS}`;
       port: "Der lokale Port von OpenChamber ist unbekannt.",
       unreachable: "OpenChamber antwortet nicht. Ein neuer Versuch folgt.",
       timeout: "OpenChamber antwortet zu langsam. Ein neuer Versuch folgt.",
-      denied: "OpenChamber verlangt eine Anmeldung. Ist ein Passwort f\xFCr die Oberfl\xE4che gesetzt?",
+      denied: "\xD6ffne rechts \u201ELimit-Prognose\u201C und verbinde OpenChamber mit deinem Desktop-Passwort.",
+      unsupported: "OpenChamber verlangt eine Anmeldung. Ist ein Passwort f\xFCr die Oberfl\xE4che gesetzt? Anmelden kann sich die Erweiterung nur unter Linux.",
+      password: "OpenChamber hat das Desktop-Passwort abgelehnt. Bitte erneut eingeben.",
+      keyring: "Der Linux-Schl\xFCsselbund ist gesperrt oder nicht verf\xFCgbar. Bitte entsperren und erneut pr\xFCfen.",
+      packages: "F\xFCr die Anmeldung fehlen Pakete: python3-gi und gir1.2-secret-1.",
+      desktop: "Der lokale OpenChamber-Desktop konnte nicht best\xE4tigt werden. Bitte OpenChamber neu starten.",
+      helper: "Die Anmeldehilfe der Erweiterung startet nicht. Ist Python 3 installiert?",
+      busy: "Die Verbindung wird gerade ge\xE4ndert.",
+      rate: "Zu viele Anfragen. Bitte etwas warten und erneut versuchen.",
       failed: "Die Nutzungswerte sind nicht abrufbar. Ein neuer Versuch folgt."
     },
     panel: {
+      password: "Desktop-Passwort",
+      connect: "Verbinden",
+      disconnect: "Zugang trennen",
+      retry: "Verbindung pr\xFCfen",
+      accessHint: "Mit Desktop-Passwort braucht die Prognose einmal eine Anmeldung. Im Linux-Schl\xFCsselbund bleibt nur der widerrufbare Ger\xE4teschl\xFCssel. Er gilt f\xFCr OpenChamber insgesamt.",
+      connected: "Die Prognose ist \xFCber den Linux-Schl\xFCsselbund verbunden.",
       intro: "Einstellungen f\xFCr den Abschnitt \u201ELimit-Prognose\u201C im Arbeitsstatus-Panel. \xC4nderungen gelten sofort.",
       providers: "Anbieter",
       providersHint: "Der Abschnitt zeigt davon nur Anbieter, die ein 7-Tage-Limit melden.",
@@ -2397,6 +2423,8 @@ ${GUEST_UI_LOOK_CSS}`;
       accounts: "Claude-Konten",
       accountsHint: "Ist \u201EClaude\u201C oben ausgew\xE4hlt, erscheinen hier angehakte Konten in der Prognose. OpenCode kann weiterhin alle Konten nutzen.",
       accountPlaceholder: "Name, etwa Max",
+      modelLimits: "Modell-Limits",
+      modelLimitsHint: "Eigene Wochenlimits einzelner Modelle. Ohne H\xE4kchen fehlen sie in der Prognose, der Verlauf l\xE4uft weiter.",
       display: "Darstellung",
       barHeight: "Leistenh\xF6he",
       barHeightOption: (px) => px === 4 ? `${px} px, wie \u201EKontext\u201C` : `${px} px`,
@@ -2424,7 +2452,7 @@ ${GUEST_UI_LOOK_CSS}`;
     locale: "en",
     loading: "Loading usage \u2026",
     none: "None of your providers reports a 7-day limit.",
-    allHidden: "All entries are hidden. Show them again under \u201CClaude accounts\u201D.",
+    allHidden: "All entries are hidden. Show them again in the extension settings.",
     windows: { "5h": "5-Hour Limit", "7d": "7-Day Limit", weekly: "Weekly" },
     active: "active",
     activeHint: "New requests from OpenCode run on this account right now.",
@@ -2483,10 +2511,24 @@ ${GUEST_UI_LOOK_CSS}`;
       port: "The local port of OpenChamber is unknown.",
       unreachable: "OpenChamber does not answer. It will try again.",
       timeout: "OpenChamber answers too slowly. It will try again.",
-      denied: "OpenChamber asks for a sign-in. Is a UI password set?",
+      denied: "Open \u201CLimit-Prognose\u201D in the right sidebar and connect with your OpenChamber desktop password.",
+      unsupported: "OpenChamber asks for a sign-in. Is a UI password set? The extension can only sign in on Linux.",
+      password: "OpenChamber rejected the desktop password. Please enter it again.",
+      keyring: "The Linux keyring is locked or unavailable. Unlock it and check the connection again.",
+      packages: "Signing in needs two missing packages: python3-gi and gir1.2-secret-1.",
+      desktop: "Could not verify the local OpenChamber desktop. Please restart OpenChamber.",
+      helper: "The sign-in helper of the extension does not start. Is Python 3 installed?",
+      busy: "Another connection change is in progress.",
+      rate: "Too many requests. Please wait a while and try again.",
       failed: "The usage cannot be read. It will try again."
     },
     panel: {
+      password: "Desktop password",
+      connect: "Connect",
+      disconnect: "Disconnect",
+      retry: "Check connection",
+      accessHint: "With a desktop password the forecast needs to sign in once. Only the revocable device key stays in the Linux keyring. It grants access to all of OpenChamber.",
+      connected: "The forecast is connected through the Linux keyring.",
       intro: "Settings for the Limit-Prognose section in the Work Status panel. Changes apply at once.",
       providers: "Providers",
       providersHint: "The section shows only those that report a 7-day limit.",
@@ -2497,6 +2539,8 @@ ${GUEST_UI_LOOK_CSS}`;
       accounts: "Claude accounts",
       accountsHint: "When Claude is selected above, checked accounts appear in the forecast. OpenCode can still use all accounts.",
       accountPlaceholder: "Name, such as Max",
+      modelLimits: "Model limits",
+      modelLimitsHint: "Separate weekly limits of single models. Unchecked ones leave the forecast, the history keeps them.",
       display: "Display",
       barHeight: "Bar height",
       barHeightOption: (px) => px === 4 ? `${px} px, like Context` : `${px} px`,
@@ -2559,6 +2603,8 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
   var version = 0;
   var choices = null;
   var note = null;
+  var connecting = false;
+  var accessError = null;
   var booted = false;
   var handles = [];
   var pendingNames = null;
@@ -2616,11 +2662,11 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
     clearTimeout(nameTimer);
     nameTimer = setTimeout(() => void save(), NAME_SAVE_MS);
   };
-  var toggleAccount = (key, checked) => {
-    const hidden = new Set(settings.hiddenAccounts);
+  var toggleHidden = (list, key, checked) => {
+    const hidden = new Set(settings[list]);
     if (checked) hidden.delete(key);
     else hidden.add(key);
-    void save({ hiddenAccounts: [...hidden] });
+    void save({ [list]: [...hidden] });
   };
   var toggleProvider = (id, checked) => {
     const selected = new Set((choices?.providers ?? []).filter((provider) => provider.selected).map((provider) => provider.id));
@@ -2647,12 +2693,91 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
     handles.push(handle);
     return handle;
   };
+  var changeAccess = async (path, body) => {
+    if (connecting) return;
+    connecting = true;
+    accessError = null;
+    render();
+    try {
+      if (path) accept(await request("POST", path, body));
+      await loadProviders();
+    } catch (error) {
+      accessError = error.code ?? "service";
+    } finally {
+      connecting = false;
+      render();
+    }
+  };
+  var accessSection = (text) => {
+    const section = document.createElement("section");
+    section.className = "lp-group";
+    section.append(heading("h2", "OpenChamber"));
+    if (choices.connected) {
+      section.append(muted2(text.connected));
+      mount(section, mountButton, {
+        label: text.disconnect,
+        variant: "outline",
+        size: "sm",
+        loading: connecting,
+        onClick: () => void changeAccess("/disconnect")
+      });
+    } else {
+      if (choices.error === "denied") {
+        section.append(muted2(text.accessHint));
+        const field2 = mount(section, mountTextField, {
+          label: text.password,
+          value: "",
+          password: true,
+          disabled: connecting,
+          onChange: (value) => button2.update({ disabled: !value })
+        });
+        const input = section.querySelector("input");
+        input.autocomplete = "off";
+        const submit = () => {
+          const password = input.value;
+          if (!password || connecting) return;
+          field2.update({ value: "" });
+          void changeAccess("/connect", { password });
+        };
+        const button2 = mount(section, mountButton, {
+          label: text.connect,
+          size: "sm",
+          disabled: true,
+          loading: connecting,
+          onClick: submit
+        });
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            submit();
+          }
+        });
+      } else {
+        section.append(muted2(reason(choices.error), "lp-error"));
+      }
+      mount(section, mountButton, {
+        label: text.retry,
+        size: "sm",
+        variant: "outline",
+        disabled: connecting,
+        onClick: () => void changeAccess()
+      });
+    }
+    if (accessError) {
+      const error = muted2(reason(accessError), "lp-error");
+      error.setAttribute("role", "alert");
+      section.append(error);
+    }
+    return section;
+  };
   var render = () => {
     for (const handle of handles) handle.dispose();
     handles = [];
     const text = messages.panel;
     const panel = document.createElement("div");
     panel.className = "lp-panel";
+    const needsAccess = ["denied", "keyring", "packages", "helper", "desktop"].includes(choices?.error);
+    if (needsAccess || choices?.connected) panel.append(accessSection(text));
     const top = document.createElement("div");
     top.append(muted2(text.intro));
     if (note) top.append(muted2(note, "lp-error"));
@@ -2676,7 +2801,7 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
       if (choices.following) providers.append(muted2(text.following));
       else mount(providers, mountButton, { label: text.followUsage, variant: "outline", size: "sm", onClick: () => void save({ providers: null }) });
     }
-    panel.append(providers);
+    if (!needsAccess) panel.append(providers);
     const accounts = choices?.claudeAccounts ?? [];
     if (accounts.length > 1) {
       const names = pendingNames ?? settings.accountNames;
@@ -2690,7 +2815,7 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
         const checkbox = mount(group, mountCheckbox, {
           label: label(names[key]),
           checked: !settings.hiddenAccounts.includes(key),
-          onChange: (checked) => toggleAccount(key, checked)
+          onChange: (checked) => toggleHidden("hiddenAccounts", key, checked)
         });
         mount(group, mountTextField, {
           label: key,
@@ -2702,6 +2827,20 @@ body { font-family: var(--oc-font, system-ui, sans-serif); color: var(--oc-fg, C
           }
         });
         section.append(group);
+      }
+      panel.append(section);
+    }
+    const limits = choices?.modelLimits ?? [];
+    if (limits.length > 0) {
+      const section = document.createElement("section");
+      section.className = "lp-group";
+      section.append(heading("h2", text.modelLimits), muted2(text.modelLimitsHint));
+      for (const { key, provider, model } of limits) {
+        mount(section, mountCheckbox, {
+          label: `${provider} \xB7 ${displayModelName(model)}`,
+          checked: !settings.hiddenModels.includes(key),
+          onChange: (checked) => toggleHidden("hiddenModels", key, checked)
+        });
       }
       panel.append(section);
     }

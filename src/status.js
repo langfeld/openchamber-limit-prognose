@@ -32,6 +32,7 @@ document.head.append(style);
 let messages = messagesFor('de');
 let settings = normalizeSettings(null);
 let settingsVersion = 0;
+let accessVersion = 0;
 let data = null;
 let problem = null;
 let loading = true;
@@ -139,6 +140,7 @@ const schedule = () => {
 
 const load = async (refresh) => {
   const seq = ++requested;
+  const access = accessVersion;
   inFlight += 1;
   publishControls();
   render();
@@ -161,11 +163,16 @@ const load = async (refresh) => {
     failure = 'service';
   }
   inFlight -= 1;
+  if (access !== accessVersion) {
+    publishControls();
+    return;
+  }
   // Two views of the same cached reading can show different accounts.
   if (answer && (!data || answer.fetchedAt > data.fetchedAt || (answer.fetchedAt === data.fetchedAt && seq > settled))) data = answer;
   if (seq > settled) {
     settled = seq;
     problem = failure;
+    if (['denied', 'keyring', 'packages', 'desktop', 'helper'].includes(failure)) data = null;
     failures = troubled() ? failures + 1 : 0;
   }
   loading = false;
@@ -174,16 +181,24 @@ const load = async (refresh) => {
   schedule();
 };
 
-const applySettings = (version, next) => {
+const applySettings = (version, next, access = 0) => {
   if (version <= settingsVersion) return;
   const previous = settings;
+  const accessChanged = access !== accessVersion;
+  accessVersion = access;
   settingsVersion = version;
   settings = normalizeSettings(next);
   applyScale();
   if (!started) return;
-  const readingChanged = JSON.stringify(previous.providers) !== JSON.stringify(settings.providers)
-    || JSON.stringify(previous.accountNames) !== JSON.stringify(settings.accountNames);
-  if (readingChanged || JSON.stringify(previous.hiddenAccounts) !== JSON.stringify(settings.hiddenAccounts)) {
+  if (accessChanged) {
+    data = problem = null;
+    loading = true;
+    void load(true);
+    return;
+  }
+  const changed = (key) => JSON.stringify(previous[key]) !== JSON.stringify(settings[key]);
+  const readingChanged = changed('providers') || changed('accountNames');
+  if (readingChanged || changed('hiddenAccounts') || changed('hiddenModels')) {
     void load(readingChanged);
     return;
   }
@@ -195,7 +210,7 @@ const readSettings = async (path, query) => {
   const result = await host.serviceRequest({ method: 'GET', path, query });
   const body = JSON.parse(result.body);
   if (result.status !== 200 || typeof body?.version !== 'number') throw new Error('settings unavailable');
-  applySettings(body.version, body.settings);
+  applySettings(body.version, body.settings, body.accessVersion);
 };
 
 /** Waits on the service for changed settings for as long as the frame lives. */
