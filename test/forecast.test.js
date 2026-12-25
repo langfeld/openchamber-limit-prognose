@@ -180,14 +180,14 @@ describe('buildForecast', () => {
     assert.equal(providers[1].windows[0].windowMs, FIVE_HOURS_MS);
   });
 
-  it('takes a Claude Agent account\'s name, state and age', () => {
-    const own = { ...fresh(claude), displayName: 'Claude Pro', active: false };
-    const other = { ...fresh(claude), id: 'claude-agent:claude-2', displayName: 'Claude Max', active: true, passive: true, restingSince: now - HOUR, short: true };
+  it('takes a Claude Agent account\'s name and age', () => {
+    const own = { ...fresh(claude), displayName: 'Claude Pro' };
+    const other = { ...fresh(claude), id: 'claude-agent:claude-2', displayName: 'Claude Max', passive: true, restingSince: now - HOUR, short: true };
     const { providers } = buildForecast({ readings: [own, other, fresh(claude)], now });
-    assert.deepEqual(providers.map((provider) => [provider.name, provider.active, provider.passive, provider.restingSince]), [
-      ['Claude Pro', false, false, null],
-      ['Claude Max', true, true, now - HOUR],
-      ['Claude', null, false, null],
+    assert.deepEqual(providers.map((provider) => [provider.name, provider.passive, provider.restingSince]), [
+      ['Claude Pro', false, null],
+      ['Claude Max', true, now - HOUR],
+      ['Claude', false, null],
     ]);
   });
 

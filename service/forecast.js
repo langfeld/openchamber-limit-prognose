@@ -109,13 +109,11 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS, sampledAt = now)
  * failed. With a failure, `result` is the last good one, or null when there
  * never was one. Each window is projected as of its own reading.
  *
- * Claude Agent accounts (`claude-agent.js`) add `accountKey` for visibility
- * by real folder, `displayName`, which replaces
- * the provider's own, `short`, which shows their five-hour window too,
- * `active` for the account new chats start on, and `passive` with
- * `restingSince` for values that come from the account's newest reply. A
- * five-hour window without a reset time and with nothing used has not begun
- * and shows as `idle`.
+ * Claude Agent accounts (`claude-agent.js`) add `accountKey`, which names them
+ * by real folder, `displayName`, which replaces the provider's own, `short`,
+ * which shows their five-hour window too, and `passive` with `restingSince`
+ * for values that come from the account's newest reply. A five-hour window
+ * without a reset time and with nothing used has not begun and shows as `idle`.
  *
  * Providers without a window to show are left out, also when their latest
  * read failed. A provider with earlier windows keeps them, marked `stale`; one
@@ -136,7 +134,6 @@ export const buildForecast = ({ readings, selectedModels = {}, now }) => {
       sampledAt: result ? sampledAt : null,
       stale: null,
       error: null,
-      active: typeof reading.active === 'boolean' ? reading.active : null,
       passive: reading.passive === true,
       restingSince: finite(reading.restingSince),
     };

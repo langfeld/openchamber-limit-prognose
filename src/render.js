@@ -172,13 +172,13 @@ const renderWindow = (snapshot, provider, now, messages, dayMarks) => {
   return node;
 };
 
-/** Logo and name, and for one of several Claude Agent accounts whether new chats start on it. */
-const providerHead = (provider, messages) => {
+/** Logo and name, and for one of several Claude Agent accounts whether new requests run on it. */
+const providerHead = (provider, activeAccount, messages) => {
   const logo = el('span', 'lp-logo');
   const svg = logoFor(provider.id);
   if (svg) logo.innerHTML = svg;
   const head = el('div', 'lp-provider', logo, el('span', 'lp-provider-name', provider.name));
-  if (provider.active === true) {
+  if (provider.accountKey && provider.accountKey === activeAccount) {
     const badge = el('span', 'lp-badge', messages.active);
     badge.title = messages.activeHint;
     head.append(badge);
@@ -194,13 +194,15 @@ const reason = (failure, messages) => {
 
 /**
  * @param {{ data: object | null, problem: string | null, loading: boolean, reading: boolean,
- *   messages: object, now: number, dayMarks: boolean, onRefresh: (() => void) | null }} state
+ *   messages: object, now: number, activeAccount: string | null, dayMarks: boolean,
+ *   onRefresh: (() => void) | null }} state
  * `data` is the service's newest answer and `problem` the message key of the
  * latest failed request; a failure after a good answer keeps that answer on
- * screen. `dayMarks` cuts the bars at the end of each day. `onRefresh` draws a
- * refresh control of its own, for a host that takes no header controls.
+ * screen. `activeAccount` is the key of the Claude account in use. `dayMarks`
+ * cuts the bars at the end of each day. `onRefresh` draws a refresh control of
+ * its own, for a host that takes no header controls.
  */
-export const renderSection = ({ data, problem, loading, reading, messages, now, dayMarks, onRefresh }) => {
+export const renderSection = ({ data, problem, loading, reading, messages, now, activeAccount, dayMarks, onRefresh }) => {
   const root = el('div', 'lp');
   if (!data) {
     root.append(el('p', 'lp-note', loading ? messages.loading : (messages.errors[problem] ?? messages.errors.failed)));
@@ -208,7 +210,7 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
   }
   if (data.providers.length === 0) root.append(el('p', 'lp-note', data.allHidden ? messages.allHidden : messages.none));
   for (const provider of data.providers) {
-    root.append(providerHead(provider, messages));
+    root.append(providerHead(provider, activeAccount, messages));
     if (provider.error) {
       root.append(el('p', 'lp-note', messages.unavailable(reason(provider.error, messages))));
       continue;

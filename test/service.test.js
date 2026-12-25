@@ -12,7 +12,7 @@ import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { unified, writeOpenCodeDatabase } from './opencode-db.js';
+import { unified, writeOpenCodeDatabase, writeSession } from './opencode-db.js';
 
 const SERVICE = fileURLToPath(new URL('../service/main.js', import.meta.url));
 const TOKEN = 'test-token';
@@ -90,6 +90,34 @@ const ask = (pathname, token = TOKEN, init = {}) => fetch(`http://127.0.0.1:${se
 const askJson = async (method, pathname, body) => {
   const response = await ask(pathname, TOKEN, { method, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
   return { status: response.status, body: await response.json() };
+};
+/** What a waiting page hears next. Like a page it asks again when a wait ends without news. */
+const news = async (since) => {
+  for (let wait = 0; wait < 30; wait++) {
+    const { body } = await askJson('GET', `/settings/wait?since=${since}`);
+    if (body.version > since) return body;
+  }
+  return null;
+};
+/** A second service on the same data folder stands in for a restarted one. Answers with its first reply to `first`. */
+const startAgain = async (first) => {
+  const port = await freePort();
+  const restarted = spawn(process.execPath, [SERVICE], {
+    env: { PATH: process.env.PATH, HOME: home, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, LIMIT_PROGNOSE_DATA_DIR: dataDir },
+    stdio: 'ignore',
+  });
+  const read = (path) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      const response = await read(first);
+      if (response.ok) return { body: await response.json(), read, stop: () => restarted.kill() };
+    } catch {
+      // Not listening yet.
+    }
+    await pause(100);
+  }
+  restarted.kill();
+  throw new Error('the second service did not answer');
 };
 /** A refresh after the service's minimum wait between refreshes. */
 const refresh = async () => {
@@ -301,24 +329,9 @@ describe('forecast', () => {
     await fs.appendFile(history, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
     const before = await fs.readFile(history, 'utf8');
     const { body: { version: oldVersion } } = await askJson('GET', '/settings');
-    // A second service on the same data folder stands in for the restarted one.
-    const port = await freePort();
-    const restarted = spawn(process.execPath, [SERVICE], {
-      env: { PATH: process.env.PATH, HOME: home, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, LIMIT_PROGNOSE_DATA_DIR: dataDir },
-      stdio: 'ignore',
-    });
+    const restarted = await startAgain('/forecast');
     try {
-      let answered = null;
-      for (let attempt = 0; attempt < 50 && !answered; attempt++) {
-        try {
-          const response = await fetch(`http://127.0.0.1:${port}/forecast`, { headers: { authorization: `Bearer ${TOKEN}` } });
-          if (response.ok) answered = await response.json();
-        } catch {
-          await pause(100);
-        }
-      }
-      assert.ok(answered, 'the second service answered');
-      const codex = answered.providers.find((provider) => provider.id === 'codex');
+      const codex = restarted.body.providers.find((provider) => provider.id === 'codex');
       assert.equal(codex.stale.code, 'failed');
       assert.equal(codex.sampledAt, sample.t);
       assert.deepEqual(codex.windows.map((w) => [w.key, w.usedPercent, Math.round(w.elapsedPercent)]), [
@@ -328,12 +341,11 @@ describe('forecast', () => {
       const after = await fs.readFile(history, 'utf8');
       assert.equal(after, before);
       // A page that knew the old service must see the new one as newer.
-      const settings = await fetch(`http://127.0.0.1:${port}/settings`, { headers: { authorization: `Bearer ${TOKEN}` } });
-      const { version, settings: kept } = await settings.json();
+      const { version, settings: kept } = await (await restarted.read('/settings')).json();
       assert.ok(version > oldVersion);
       assert.deepEqual(kept, DEFAULTS);
     } finally {
-      restarted.kill();
+      restarted.stop();
     }
   });
 
@@ -505,11 +517,11 @@ print(json.dumps({"data": data}))
     const before = (await askJson('GET', '/settings')).body;
     assert.equal((await askJson('POST', '/connect', { password: 'wrong' })).body.error, 'password');
     assert.deepEqual((await askJson('GET', '/settings')).body, before);
-    const waiting = askJson('GET', `/settings/wait?since=${before.version}`);
+    const waiting = news(before.version);
     const login = await askJson('POST', '/connect', { password });
     assert.equal(login.status, 200);
     assert.ok(login.body.accessVersion > before.accessVersion);
-    assert.deepEqual((await waiting).body, login.body);
+    assert.deepEqual(await waiting, login.body);
     assert.ok(!JSON.stringify(login.body).includes(password));
     assert.equal((await askJson('GET', '/providers')).body.connected, true);
     const live = (await askJson('GET', '/forecast')).body;
@@ -575,14 +587,11 @@ describe('Claude Agent accounts', () => {
     const now = Date.now();
     replyAt = now - HOUR;
     const alias = path.join(home, '.claude-2b');
+    writeSession(alias, 'claude-m', replyAt);
     writeOpenCodeDatabase(database, {
-      storage: {
-        'last-account': alias,
-        'accounts/ses_max': alias,
-        [`sessions/ses_max:${alias}`]: { claudeSessionID: 'claude-m' },
-      },
+      storage: { 'last-account': alias },
       replies: [
-        { id: 'r1', chat: 'ses_max', at: replyAt, windows: unified({ five: [0.4, now + 2 * HOUR], seven: [0.3, now + 3 * 24 * HOUR] }) },
+        { id: 'r1', chat: 'ses_max', at: replyAt, windows: unified({ five: [0.4, now + 2 * HOUR], seven: [0.3, now + 3 * 24 * HOUR] }), claudeSession: 'claude-m' },
       ],
     });
   });
@@ -591,21 +600,42 @@ describe('Claude Agent accounts', () => {
     await fs.rm(config, { force: true });
   });
 
-  it('follows OpenChamber\'s Claude reading with the other accounts, named, and marks the one in use', async () => {
+  it('follows OpenChamber\'s Claude reading with the other accounts, named, and says which is in use', async () => {
     await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
     const { status, body } = await refresh();
     assert.equal(status, 200);
-    assert.deepEqual(body.providers.map((provider) => [provider.id, provider.name, provider.active]), [
-      ['claude', 'Claude Pro', false],
-      ['claude-agent:claude-2', 'Claude Max', true],
-      ['codex', 'Codex', null],
+    assert.deepEqual(body.providers.map((provider) => [provider.id, provider.name, provider.accountKey]), [
+      ['claude', 'Claude Pro', '~/.claude'],
+      ['claude-agent:claude-2', 'Claude Max', '~/.claude-2'],
+      ['codex', 'Codex', undefined],
     ]);
+    assert.equal((await askJson('GET', '/settings')).body.activeAccount, '~/.claude-2');
     const max = body.providers[1];
     assert.deepEqual(max.windows.map((window) => [window.key, Math.round(window.usedPercent)]), [['window-5h', 40], ['window-7d', 30]]);
     assert.equal(max.passive, true);
     assert.equal(max.restingSince, replyAt);
     // Projected as of now, so an account at rest slows down.
     assert.ok(max.sampledAt >= replyAt + HOUR - 1000);
+  });
+
+  it('tells waiting pages at once when Claude-Konto changes accounts, without asking a provider', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    await refresh();
+    const before = hits.get('/api/quota/claude');
+    const activeFile = path.join(home, '.local', 'state', 'claude-konto', 'active.json');
+    await fs.mkdir(path.dirname(activeFile), { recursive: true });
+    const { version } = (await askJson('GET', '/settings')).body;
+    await writeJson(activeFile, { accounts: [], folder: path.join(home, '.claude'), choiceAt: 1, pid: process.pid });
+    const switched = await news(version);
+    assert.equal(switched.activeAccount, '~/.claude');
+    // A restarted service knows it before its first reading.
+    const restarted = await startAgain('/settings');
+    restarted.stop();
+    assert.equal(restarted.body.activeAccount, '~/.claude');
+    // Switched off: OpenCode is back on the account that worked last.
+    await fs.rm(activeFile);
+    assert.equal((await news(switched.version)).activeAccount, '~/.claude-2');
+    assert.equal(hits.get('/api/quota/claude'), before);
   });
 
   it('treats OpenChamber\'s Claude account like the others: the five-hour window when its plan has one', async () => {
@@ -645,14 +675,14 @@ describe('Claude Agent accounts', () => {
     const all = await show([]);
     const before = hits.get('/api/quota/claude');
     const withoutMax = await show(['~/.claude-2']);
-    assert.deepEqual(withoutMax.map(({ name, active }) => [name, active]), [['Claude Pro', false], ['Codex', null]]);
+    assert.deepEqual(withoutMax.map(({ name }) => name), ['Claude Pro', 'Codex']);
     const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'einstellungen.json'), 'utf8'));
     assert.deepEqual(saved.hiddenAccounts, ['~/.claude-2']);
     const { body: choices } = await askJson('GET', '/providers');
     assert.equal(choices.following, true);
     assert.deepEqual(choices.claudeAccounts.map(({ name }) => name), ['Pro', 'Max']);
     const withoutPro = await show(['~/.claude']);
-    assert.deepEqual(withoutPro.map(({ name, active }) => [name, active]), [['Claude Max', true], ['Codex', null]]);
+    assert.deepEqual(withoutPro.map(({ name }) => name), ['Claude Max', 'Codex']);
     assert.deepEqual(await show([]), all);
     assert.equal(hits.get('/api/quota/claude'), before);
   });

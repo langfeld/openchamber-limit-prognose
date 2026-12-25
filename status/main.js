@@ -2276,12 +2276,12 @@ ${GUEST_UI_LOOK_CSS}`;
     node.title = tooltip(window2, provider, now, messages2, dayMarks);
     return node;
   };
-  var providerHead = (provider, messages2) => {
+  var providerHead = (provider, activeAccount2, messages2) => {
     const logo = el2("span", "lp-logo");
     const svg = logoFor(provider.id);
     if (svg) logo.innerHTML = svg;
     const head = el2("div", "lp-provider", logo, el2("span", "lp-provider-name", provider.name));
-    if (provider.active === true) {
+    if (provider.accountKey && provider.accountKey === activeAccount2) {
       const badge = el2("span", "lp-badge", messages2.active);
       badge.title = messages2.activeHint;
       head.append(badge);
@@ -2293,7 +2293,7 @@ ${GUEST_UI_LOOK_CSS}`;
     if ((failure.code === "provider" || failure.code === "failed") && failure.detail) return failure.detail;
     return messages2.reasons[failure.code] ?? messages2.reasons.failed;
   };
-  var renderSection = ({ data: data2, problem: problem2, loading: loading2, reading, messages: messages2, now, dayMarks, onRefresh }) => {
+  var renderSection = ({ data: data2, problem: problem2, loading: loading2, reading, messages: messages2, now, activeAccount: activeAccount2, dayMarks, onRefresh }) => {
     const root2 = el2("div", "lp");
     if (!data2) {
       root2.append(el2("p", "lp-note", loading2 ? messages2.loading : messages2.errors[problem2] ?? messages2.errors.failed));
@@ -2301,7 +2301,7 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     if (data2.providers.length === 0) root2.append(el2("p", "lp-note", data2.allHidden ? messages2.allHidden : messages2.none));
     for (const provider of data2.providers) {
-      root2.append(providerHead(provider, messages2));
+      root2.append(providerHead(provider, activeAccount2, messages2));
       if (provider.error) {
         root2.append(el2("p", "lp-note", messages2.unavailable(reason(provider.error, messages2))));
         continue;
@@ -2436,6 +2436,7 @@ body {
   var settings = normalizeSettings(null);
   var settingsVersion = 0;
   var accessVersion = 0;
+  var activeAccount = null;
   var data = null;
   var problem = null;
   var loading = true;
@@ -2460,6 +2461,7 @@ body {
       reading: inFlight > 0,
       messages,
       now: Date.now(),
+      activeAccount,
       dayMarks: settings.dayMarks,
       onRefresh: controlsShown ? null : () => void load(true)
     }));
@@ -2517,11 +2519,11 @@ body {
     }
     return wait;
   };
-  var schedule = () => {
+  var schedule = (soon = Infinity) => {
     clearTimeout(timer);
     const interval = settings.interval * 60 * 1e3;
     let delay = troubled() ? Math.min(interval, RETRY_MS * 2 ** Math.max(0, failures - 1)) : interval;
-    delay = Math.min(delay, untilChange());
+    delay = Math.min(delay, untilChange(), soon);
     timer = setTimeout(() => void load(true), delay);
   };
   var load = async (refresh) => {
@@ -2563,8 +2565,10 @@ body {
     render();
     schedule();
   };
-  var applySettings = (version, next, access = 0) => {
+  var applySettings = (version, next, access = 0, active2 = null) => {
     if (version <= settingsVersion) return;
+    const accountChanged = active2 !== activeAccount;
+    activeAccount = active2;
     const previous = settings;
     const accessChanged = access !== accessVersion;
     accessVersion = access;
@@ -2584,14 +2588,19 @@ body {
       void load(readingChanged);
       return;
     }
-    if (previous.interval !== settings.interval) schedule();
+    if (accountChanged) {
+      failures = 0;
+      schedule(EVENT_DELAY_MS);
+    } else if (previous.interval !== settings.interval) {
+      schedule();
+    }
     render();
   };
   var readSettings = async (path, query) => {
     const result = await host.serviceRequest({ method: "GET", path, query });
     const body = JSON.parse(result.body);
     if (result.status !== 200 || typeof body?.version !== "number") throw new Error("settings unavailable");
-    applySettings(body.version, body.settings, body.accessVersion);
+    applySettings(body.version, body.settings, body.accessVersion, body.activeAccount);
   };
   var followSettings = async () => {
     for (; ; ) {

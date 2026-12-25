@@ -13,7 +13,7 @@ import { BASE_FONT_PX, barGeometry, hostRootPx, measureFrameWidth, spacingScaleF
 
 /** After a failed read the next one follows in 30 s, then each wait doubles up to the interval. */
 const RETRY_MS = 30 * 1000;
-/** A forecast that starts or a window that resets is read this long after the moment. */
+/** A forecast that starts, a window that resets or a change of accounts is read this long after the moment. */
 const EVENT_DELAY_MS = 60 * 1000;
 /** A reading taken before its reset is read again after this long, not right away. */
 const RESET_RETRY_MS = 5 * 60 * 1000;
@@ -33,6 +33,8 @@ let messages = messagesFor('de');
 let settings = normalizeSettings(null);
 let settingsVersion = 0;
 let accessVersion = 0;
+/** The Claude account new requests run on, by its key. */
+let activeAccount = null;
 let data = null;
 let problem = null;
 let loading = true;
@@ -63,6 +65,7 @@ const render = () => {
     reading: inFlight > 0,
     messages,
     now: Date.now(),
+    activeAccount,
     dayMarks: settings.dayMarks,
     onRefresh: controlsShown ? null : () => void load(true),
   }));
@@ -130,11 +133,11 @@ const untilChange = () => {
 };
 
 /** Every scheduled read skips the service's five-minute cache: the interval is the user's. */
-const schedule = () => {
+const schedule = (soon = Infinity) => {
   clearTimeout(timer);
   const interval = settings.interval * 60 * 1000;
   let delay = troubled() ? Math.min(interval, RETRY_MS * 2 ** Math.max(0, failures - 1)) : interval;
-  delay = Math.min(delay, untilChange());
+  delay = Math.min(delay, untilChange(), soon);
   timer = setTimeout(() => void load(true), delay);
 };
 
@@ -181,8 +184,10 @@ const load = async (refresh) => {
   schedule();
 };
 
-const applySettings = (version, next, access = 0) => {
+const applySettings = (version, next, access = 0, active = null) => {
   if (version <= settingsVersion) return;
+  const accountChanged = active !== activeAccount;
+  activeAccount = active;
   const previous = settings;
   const accessChanged = access !== accessVersion;
   accessVersion = access;
@@ -202,7 +207,13 @@ const applySettings = (version, next, access = 0) => {
     void load(readingChanged);
     return;
   }
-  if (previous.interval !== settings.interval) schedule();
+  if (accountChanged) {
+    // An account that rested for long has no values until its first reply.
+    failures = 0;
+    schedule(EVENT_DELAY_MS);
+  } else if (previous.interval !== settings.interval) {
+    schedule();
+  }
   render();
 };
 
@@ -210,7 +221,7 @@ const readSettings = async (path, query) => {
   const result = await host.serviceRequest({ method: 'GET', path, query });
   const body = JSON.parse(result.body);
   if (result.status !== 200 || typeof body?.version !== 'number') throw new Error('settings unavailable');
-  applySettings(body.version, body.settings, body.accessVersion);
+  applySettings(body.version, body.settings, body.accessVersion, body.activeAccount);
 };
 
 /** Waits on the service for changed settings for as long as the frame lives. */

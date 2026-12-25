@@ -1,6 +1,8 @@
 // A stand-in for OpenCode's database with the tables and columns the extension
 // reads, and the claude-agent plugin's storage keys as OpenCode writes them.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const PLUGIN = 'opencode.provider.claude-agent';
@@ -11,6 +13,15 @@ export const unified = ({ five, seven }) => ({
   ...(five ? { five_hour: { utilization: five[0], resetsAt: Math.floor(five[1] / 1000), status: 'allowed' } } : {}),
   ...(seven ? { seven_day: { utilization: seven[0], resetsAt: Math.floor(seven[1] / 1000), status: 'allowed' } } : {}),
 });
+
+/** Claude Code's file for a session, in the folder of the account it ran on, last written at `at`. */
+export const writeSession = (folder, session, at) => {
+  const project = path.join(folder, 'projects', '-home-me-project');
+  const file = path.join(project, `${session}.jsonl`);
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(file, '');
+  fs.utimesSync(file, at / 1000, at / 1000);
+};
 
 /**
  * `storage` maps the plugin's keys (`last-account`, `accounts/<chat>`,

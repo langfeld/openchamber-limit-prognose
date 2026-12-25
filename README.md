@@ -25,10 +25,10 @@ OpenCode (ab 2.4) kann Claude Agent über mehrere Claude-Code-Anmeldungen führe
 
 Die Nutzung von OpenChamber liest davon nur ein Konto (`~/.claude`). Steht Claude in der Auswahl, zeigt der Abschnitt die übrigen Konten direkt darunter:
 
-- **Woher die Werte kommen:** Jede Antwort von Claude Agent trägt die Limits ihres Kontos, und OpenCode legt sie in seiner Datenbank ab. Die Erweiterung liest von dort nur lesend die neueste Antwort je Konto. Anmeldedaten und Token fasst sie nicht an, und sie fragt bei Anthropic nichts selbst ab.
+- **Woher die Werte kommen:** Jede Antwort von Claude Agent trägt die Limits ihres Kontos, und OpenCode legt sie in seiner Datenbank ab. Die Erweiterung liest von dort nur lesend die neueste Antwort je Konto. Von welchem Konto eine Antwort kam, erkennt sie an den Namen der Sitzungsdateien, die Claude Code im Ordner des Kontos ablegt. Anmeldedaten und Token fasst sie nicht an, und sie fragt bei Anthropic nichts selbst ab.
 - **5-Stunden-Limit:** Für alle Claude-Konten gilt dieselbe Regel, auch für das, das OpenChamber liest: Meldet ein Konto ein 5-Stunden-Fenster, erscheint es mit Prognose ab dem ersten Siebtel (43 Minuten). Hat sein Plan keins, steht dort nur das 7-Tage-Limit. Ein 5-Stunden-Fenster, das gerade nicht läuft, heißt „frei“.
 - **Ruhende Konten:** Ein Konto, über das gerade nichts läuft, verbraucht nichts. Sein letzter Stand bleibt deshalb bis zum Reset richtig, die Prognose rechnet mit der Pause. Ist der Stand älter als eine Viertelstunde, steht darüber, von wann er ist. Ein seither zurückgesetztes Fenster heißt „frei“.
-- **aktiv:** markiert das Konto, mit dem OpenCode neue Chats beginnt.
+- **aktiv:** markiert das Konto, über das neue Anfragen von OpenCode laufen.
 - **Namen:** In den Einstellungen bekommt jedes Konto einen Namen, etwa „Pro“ und „Max“. Ohne Namen steht der Ordner da.
 
 ## Installation
@@ -59,7 +59,7 @@ Das Icon der Erweiterung in der rechten Leiste öffnet ihre Einstellungen. Jede 
 - **Modell-Limits:** Manche Pläne haben für einzelne Modelle ein eigenes Wochenlimit, bei Claude etwa für Fable. Ohne Häkchen fehlt es im Abschnitt, der Verlauf zeichnet es weiter auf. Zur Wahl stehen die unter „Nutzung“ ausgewählten Modelle, ohne Auswahl dort alle gemeldeten. OpenChamber meldet solche Limits nur für das Konto, das es selbst liest.
 - **Leistenhöhe:** 4 px entspricht der Leiste unter „Kontext“.
 - **Tagesmarken:** schalten die Lücken für die Tage seit dem Reset ein oder aus. Ab Werk an.
-- **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.
+- **Neu laden alle:** 5 bis 60 Minuten. Nach einem Fehler, nach einem Kontowechsel und wenn eine Prognose beginnt, lädt der Abschnitt von selbst früher.
 - **Verlauf dauerhaft speichern:** Unter „Aktualisierung“, ab Werk an. Ausschalten stoppt neue Einträge. Die Live-Prognose läuft weiter, bisherige Einträge bleiben erhalten.
 
 Schrift und Abstände stellst du nicht hier ein, sie folgen OpenChamber. Die Schrift übernimmt die Erweiterung aus „Schriftgröße der Benutzeroberfläche“, auch wenn du sie änderst, während sie läuft. Die Abstände errechnet sie aus der Breite des Panels, die mit der Einstellung „Abstände“ wächst.
@@ -77,7 +77,7 @@ Bei einem erfolgreichen Abruf speichert die Erweiterung den Stand des Anbieters,
 | `package.json` | Manifest für OpenChamber, Bau- und Testbefehle |
 | `service/main.js` | Kleiner Dienst, den OpenChamber startet. Er liest Port und Auswahl aus `~/.config/openchamber/settings.json` und `preferences.json`, fragt die Nutzung bei OpenChamber selbst ab (`/api/quota/…`) und verwaltet die Einstellungen. |
 | `service/forecast.js` | Die Rechnung |
-| `service/claude-agent.js` | Weitere Claude-Konten: Ordner aus der Konfiguration von OpenCode, Limits aus dessen Datenbank (nur lesend, `node:sqlite`) |
+| `service/claude-agent.js` | Weitere Claude-Konten: Ordner aus der Konfiguration von OpenCode, Limits aus dessen Datenbank (nur lesend, `node:sqlite`), aktives Konto |
 | `service/access.py` | Anmeldung mit Desktop-Passwort: Geräteschlüssel anlegen, im Schlüsselbund halten, widerrufen und damit die Nutzung lesen |
 | `service/settings.js` | Die Einstellungen und ihre erlaubten Werte |
 | `src/` | Abschnitt (`status.js`, Leiste in `render.js`, Tagesmarken in `day-marks.js`) und Einstellungs-Panel (`panel.js`). `status/main.js` und `panel/main.js` werden daraus gebaut. |
@@ -94,7 +94,7 @@ Zum Entwickeln einmal `npm install`. Nach einer Änderung an `src/`: `npm run bu
 - Im Kopf eines Abschnitts erlaubt OpenChamber Erweiterungen nur Text. Deshalb steht dort das Zeichen 🗘 statt des Icons aus „Nutzung“.
 - Mit einem Passwort für die Oberfläche bekommt der Dienst nur Werte, wenn er sich anmelden kann. Das geht mit der Desktop-App unter Linux, unter Windows und macOS nicht.
 - Jede Abfrage geht bis zum Anbieter durch. Der Dienst hält Antworten deshalb 5 Minuten vor und lädt auf 🗘 höchstens alle 30 Sekunden neu.
-- Weitere Claude-Konten liest die Erweiterung aus der Datenbank von OpenCode (`~/.local/share/opencode/opencode.db`) und dem Speicher seines Claude-Agent-Plugins. Beides ist OpenCodes eigenes Format, keine Schnittstelle. Ändert ein Update es, steht bei diesen Konten „Datenbank von OpenCode nicht lesbar“, bis die Erweiterung angepasst ist. Werte gibt es nur aus Antworten der letzten 8 Tage. Nutzung außerhalb von OpenCode, etwa auf claude.ai, zeigt erst die nächste Antwort über OpenCode.
+- Weitere Claude-Konten liest die Erweiterung aus der Datenbank von OpenCode (`~/.local/share/opencode/opencode.db`) und den Namen der Sitzungsdateien von Claude Code. Beides sind interne Formate, keine Schnittstellen. Ändert ein Update die Datenbank, steht bei diesen Konten „Datenbank von OpenCode nicht lesbar“, bis die Erweiterung angepasst ist. Werte gibt es nur aus Antworten der letzten 8 Tage. Nutzung außerhalb von OpenCode, etwa auf claude.ai, zeigt erst die nächste Antwort über OpenCode.
 - Die Prognose rechnet linear: Verbrauch geteilt durch verstrichene Zeit. Eine ähnliche Prognose hat OpenChamber im August 2026 wegen schlechter Treffer nicht wieder aufgenommen (#2942). Der Verlauf in `daten/` soll zeigen, wie gut diese hier bei dir trifft.
 
 ## Entfernen

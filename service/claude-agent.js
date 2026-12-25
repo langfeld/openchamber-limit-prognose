@@ -6,26 +6,29 @@
 // OpenChamber's Usage section reads only one of them: the folder in its own
 // `CLAUDE_CONFIG_DIR`, else `~/.claude`.
 //
-// For the others this reads what OpenCode keeps anyway, read-only and without
-// touching any login or token:
+// For the others this reads what is kept anyway, read-only and without touching
+// any login or token:
 // - every Claude Agent reply carries the limits Claude Code reported for its
 //   account (`native.rateLimit.unifiedWindows` of the message in OpenCode's
 //   database), and its parts name the Claude session it came from;
-// - the claude-agent plugin's storage (`kv`) names each chat's Claude session
-//   per folder (`sessions/<chat>` for `~/.claude`, `sessions/<chat>:<folder>`
-//   for the others) and the folder new chats start on (`last-account`).
+// - Claude Code keeps each session in its account's folder, in a file named
+//   after it. The names tell which account a reply came from.
 // The newest reply of an account holds its windows. An account at rest uses
 // nothing, so they stay right until they reset.
 //
-// Both are OpenCode's own formats, not an interface. When they change, the
-// accounts read from them report `database` instead of values.
+// These are formats of their own, not interfaces. When the database changes,
+// the accounts read from it report `database` instead of values.
 
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Missing in an older Node.js; then every read of the database fails.
+const { DatabaseSync } = await import('node:sqlite').catch(() => ({}));
+
 const PLUGIN_ID = 'opencode.provider.claude-agent';
 /** Older replies hold no window that still runs. */
 export const LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 /** The windows a reply carries, under the labels OpenChamber gives them, with their length. */
 const WINDOWS = [['five_hour', '5h', 5 * 60 * 60], ['seven_day', '7d', 7 * 24 * 60 * 60]];
 /** The base of every account's name; the user's name for it follows. */
@@ -86,10 +89,13 @@ export const accountKey = (real, home) => {
 export const configFiles = (home) => ['opencode.json', 'opencode.jsonc'].map((name) => path.join(home, '.config', 'opencode', name));
 export const databaseFile = (home) => path.join(home, '.local', 'share', 'opencode', 'opencode.db');
 
+/** Where the extension Claude-Konto says which account it runs requests on. */
+export const switcherFile = (home) => path.join(home, '.local', 'state', 'claude-konto', 'active.json');
+
 /**
  * The Claude Agent folders of OpenCode's global config in its order, one per
- * real folder: names that lead to the same folder count once, under the
- * first. Null when no config lists any.
+ * real folder: names that lead to the same folder count once and stand in
+ * `listed`. Null when no config lists any.
  */
 export const readFolders = (home, files = configFiles(home)) => {
   for (const file of files) {
@@ -104,106 +110,136 @@ export const readFolders = (home, files = configFiles(home)) => {
     if (names.length === 0) continue;
     const folders = [];
     for (const name of names) {
-      const real = realFolder(path.resolve(expandHome(name.trim(), home)));
-      if (!folders.some((folder) => folder.real === real)) folders.push({ real, key: accountKey(real, home) });
+      const folder = path.resolve(expandHome(name.trim(), home));
+      const real = realFolder(folder);
+      const known = folders.find((account) => account.real === real);
+      if (known) known.listed.push(folder);
+      else folders.push({ real, key: accountKey(real, home), listed: [folder] });
     }
     return folders;
   }
   return null;
 };
 
-/** The key prefix of the claude-agent plugin's storage: its id as UTF-16 code units in hex. */
-const storagePrefix = () => `plugin:${[...PLUGIN_ID].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('')}:`;
-
-const readFrom = (db, home, now, wanted) => {
-  const reals = new Map();
-  const realOf = (folder) => {
-    if (!reals.has(folder)) reals.set(folder, realFolder(folder));
-    return reals.get(folder);
-  };
-  // A Claude session without a folder of its own ran without CLAUDE_CONFIG_DIR.
-  const homeClaude = realOf(path.join(home, '.claude'));
-  const prefix = storagePrefix();
-  /** Claude session → the real folder it lives in. */
-  const claudeFolder = new Map();
-  /** Chat → the real folders its Claude sessions ran in. */
-  const chatFolders = new Map();
-  let last = null;
-  const storage = db.prepare('SELECT key, value FROM kv WHERE key >= ? AND key < ?');
-  for (const { key, value } of storage.iterate(prefix, `${prefix}￿`)) {
-    const rest = key.slice(prefix.length);
-    if (rest === 'last-account') {
-      const folder = parse(value);
-      if (typeof folder === 'string' && folder) last = realOf(folder);
-    } else if (rest.startsWith('sessions/')) {
-      const name = rest.slice('sessions/'.length);
-      const colon = name.indexOf(':');
-      const chat = colon < 0 ? name : name.slice(0, colon);
-      const folder = colon < 0 ? homeClaude : realOf(name.slice(colon + 1));
-      if (!chatFolders.has(chat)) chatFolders.set(chat, new Set());
-      chatFolders.get(chat).add(folder);
-      const claude = parse(value)?.claudeSessionID;
-      if (typeof claude === 'string') claudeFolder.set(claude, folder);
-    }
+/** What `read` finds in OpenCode's database, or null when that cannot be read as expected. */
+const fromDatabase = (file, read) => {
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    return read(db);
+  } catch {
+    return null;
+  } finally {
+    db?.close();
   }
+};
 
-  const parts = db.prepare('SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal LIMIT 3');
-  /** The real folder a reply came from, or null when that cannot be told. */
-  const folderOf = (chat, message) => {
-    const folders = chatFolders.get(chat);
-    if (folders?.size === 1) return [...folders][0];
-    for (const { data } of parts.all(message)) {
-      const claude = parse(data)?.native?.sessionID;
-      if (typeof claude === 'string') return claudeFolder.get(claude) ?? (folders ? null : homeClaude);
-    }
-    // A chat the storage does not know ran before it kept one, on the plain folder.
-    return folders ? null : homeClaude;
+/** The key prefix of the claude-agent plugin's storage (`kv`): its id as UTF-16 code units in hex. */
+const STORAGE = `plugin:${[...PLUGIN_ID].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('')}:`;
+
+const list = (folder) => {
+  try {
+    return fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+};
+
+/** The Claude sessions in an account's folder and their files, `projects/<project>/<session>.jsonl`. */
+const sessionFiles = (folder) => {
+  const projects = path.join(folder, 'projects');
+  return new Map(list(projects).flatMap((project) => list(path.join(projects, project))
+    .filter((name) => name.endsWith('.jsonl'))
+    .map((name) => [name.slice(0, -'.jsonl'.length), path.join(projects, project, name)])));
+};
+
+/** When a session of the account last grew. None of its replies is newer. */
+const lastUsed = (folder) => {
+  const times = [...sessionFiles(folder).values()].map((file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+  return times.length > 0 ? Math.max(...times) : Infinity;
+};
+
+/**
+ * Tells which account's folder a Claude session ran in, null when that is
+ * unclear. The files settle it, unless accounts share them. Then the
+ * claude-agent plugin's storage does, which names each chat's latest session
+ * per folder: `sessions/<chat>` for `~/.claude`, `sessions/<chat>:<folder>` for
+ * the others.
+ */
+const sessionFolders = (db, home, folders) => {
+  const files = new Map();
+  const stored = new Map();
+  const add = (known, session, folder) => known.set(session, known.has(session) && known.get(session) !== folder ? null : folder);
+  for (const { real } of folders) for (const session of sessionFiles(real).keys()) add(files, session, real);
+  const prefix = `${STORAGE}sessions/`;
+  const storage = db.prepare('SELECT key, value FROM kv WHERE key >= ? AND key < ?');
+  for (const { key, value } of storage.iterate(prefix, `${prefix}\uffff`)) {
+    const session = parse(value)?.claudeSessionID;
+    const colon = key.indexOf(':', prefix.length);
+    if (typeof session === 'string') add(stored, session, realFolder(colon < 0 ? path.join(home, '.claude') : key.slice(colon + 1)));
+  }
+  return (session) => files.get(session) ?? stored.get(session) ?? null;
+};
+
+/**
+ * The newest reply of each account within `LOOKBACK_MS`: its real folder → when
+ * it came and its windows. Stops once every folder in `wanted` is found. Null
+ * when the database cannot be read as expected.
+ */
+export const readNewest = ({ file, home, now, folders, wanted }) => fromDatabase(file, (db) => {
+  const folderOf = sessionFolders(db, home, folders);
+  const parts = db.prepare("SELECT json_extract(data, '$.native.sessionID') AS session FROM session_part WHERE message_id = ? ORDER BY ordinal LIMIT 3");
+  const sessionOf = (reply) => {
+    for (const { session } of parts.iterate(reply)) if (session) return session;
+    return null;
   };
-
+  const replies = db.prepare(`SELECT id, time_created AS at, data FROM session_message
+    WHERE time_created BETWEEN ? AND ? AND data LIKE '%"unifiedWindows"%' ORDER BY time_created DESC`);
+  // Spares an account at rest the search through all replies of the others since.
+  const until = Math.min(now, Math.max(...wanted.map(lastUsed)) + MINUTE_MS);
   const newest = new Map();
-  const wantedSet = new Set(wanted);
-  const replies = db.prepare(`SELECT id, session_id AS chat, time_created AS at, data FROM session_message
-    WHERE time_created > ? AND data LIKE '%"unifiedWindows"%' ORDER BY time_created DESC`);
-  for (const { id, chat, at, data } of replies.iterate(now - LOOKBACK_MS)) {
+  for (const { id, at, data } of replies.iterate(now - LOOKBACK_MS, until)) {
     const message = parse(data);
     if (message?.model?.providerID !== 'claude-agent') continue;
     const windows = message.native?.rateLimit?.unifiedWindows;
     if (!windows || typeof windows !== 'object') continue;
-    const folder = folderOf(chat, id);
+    const folder = folderOf(sessionOf(id));
     if (!folder || newest.has(folder)) continue;
     newest.set(folder, { at: Number(at), windows });
-    if ([...wantedSet].every((real) => newest.has(real))) break;
+    if (wanted.every((real) => newest.has(real))) break;
   }
-  return { newest, last };
+  return newest;
+});
+
+/** The account the extension Claude-Konto runs requests on, null while OpenCode has it not loaded. */
+const switchedAccount = (home) => {
+  try {
+    const { folder, pid } = JSON.parse(fs.readFileSync(switcherFile(home), 'utf8'));
+    process.kill(pid, 0);
+    return folder;
+  } catch {
+    return null;
+  }
 };
 
 /**
- * What OpenCode's database knows about the accounts: for each real folder the
- * windows of its newest reply within `LOOKBACK_MS` and when it came
- * (`newest`), and the real folder new chats start on (`last`, null before
- * OpenCode first changed accounts). Stops once every folder in `wanted` is
- * found. `{ error: 'database' }` when the database cannot be read as expected.
+ * The account OpenCode's new requests run on, by its key: the one the extension
+ * Claude-Konto has set, else the one that worked last (`last-account`).
+ * OpenCode compares that with its config as text and starts on the first
+ * account when nothing matches. Null with fewer than two accounts and when the
+ * database cannot be read.
  */
-export const readAccounts = async ({ file, home, now, wanted = [] }) => {
-  let DatabaseSync;
-  try {
-    ({ DatabaseSync } = await import('node:sqlite'));
-  } catch {
-    return { error: 'database' };
+export const activeAccount = ({ home, files, database = databaseFile(home) }) => {
+  const folders = readFolders(home, files);
+  if (!folders || folders.length < 2) return null;
+  const switched = switchedAccount(home);
+  let active = folders.find(({ real }) => real === switched);
+  if (!active) {
+    const last = fromDatabase(database, (db) => db.prepare('SELECT value FROM kv WHERE key = ?').get(`${STORAGE}last-account`) ?? {});
+    if (!last) return null;
+    active = folders.find(({ listed }) => listed.includes(parse(last.value))) ?? folders[0];
   }
-  let db;
-  try {
-    db = new DatabaseSync(file, { readOnly: true });
-  } catch {
-    return { error: 'database' };
-  }
-  try {
-    return readFrom(db, home, now, wanted);
-  } catch {
-    return { error: 'database' };
-  } finally {
-    db.close();
-  }
+  return active.key;
 };
 
 /**
@@ -244,44 +280,36 @@ export const listAccounts = (home, names = {}, files) => {
 };
 
 /**
- * Null with fewer than two Claude Agent accounts. Otherwise `own`, the key, name
- * and state for OpenChamber's own Claude reading when its folder (`~/.claude`)
- * is one of them, and `readings` for the others in the config's order, read
- * from OpenCode's database as of `now`: `short` asks for their 5-hour window
- * too, `active` marks the account new chats start on, `restingSince` is the
- * time of the account's newest reply.
+ * Null with fewer than two Claude Agent accounts. Otherwise `own`, the key and
+ * name for OpenChamber's own Claude reading when its folder (`~/.claude`) is
+ * one of them, and `readings` for the others in the config's order, read from
+ * OpenCode's database as of `now`: `short` asks for their 5-hour window too,
+ * `restingSince` is the time of the account's newest reply.
  */
-export const claudeAgentAccounts = async ({ home, now, names = {}, files, database = databaseFile(home) }) => {
+export const claudeAgentAccounts = ({ home, now, names = {}, files, database = databaseFile(home) }) => {
   const folders = readFolders(home, files);
   if (!folders || folders.length < 2) return null;
   const homeClaude = realFolder(path.join(home, '.claude'));
   const others = folders.filter((folder) => folder.real !== homeClaude);
-  const read = await readAccounts({ file: database, home, now, wanted: others.map((folder) => folder.real) });
-  const active = read.error
-    ? null
-    : folders.some((folder) => folder.real === read.last) ? read.last : folders[0].real;
+  const replies = readNewest({ file: database, home, now, folders, wanted: others.map((folder) => folder.real) });
   const own = folders.find((folder) => folder.real === homeClaude);
   const used = new Set();
   return {
-    own: own ? { key: own.key, name: displayName(own, names, true), active: own.real === active } : null,
+    own: own ? { key: own.key, name: displayName(own, names, true) } : null,
     readings: others.map((folder) => {
       let id = `claude-agent:${slug(folder.key)}`;
       while (used.has(id)) id += '-';
       used.add(id);
       const name = displayName(folder, names, false);
-      const newest = read.error ? null : read.newest.get(folder.real);
-      let failure = null;
-      if (read.error) failure = { code: 'database', detail: null };
-      else if (!newest) failure = { code: 'unused', detail: null };
+      const newest = replies?.get(folder.real);
       return {
         id,
         accountKey: folder.key,
         name,
         result: newest ? { providerName: name, usage: { windows: toUsageWindows(newest.windows, now) } } : null,
         sampledAt: now,
-        failure,
+        failure: newest ? null : { code: replies ? 'unused' : 'database', detail: null },
         short: true,
-        active: folder.real === active,
         restingSince: newest?.at ?? null,
         passive: true,
       };

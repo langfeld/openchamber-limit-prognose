@@ -19,18 +19,20 @@
 // and reads the usage with it.
 //
 // It also keeps the extension's settings (`daten/einstellungen.json`), tells
-// waiting pages about changes, and optionally appends quota readings and
-// forecasts to the local history (`daten/verlauf.jsonl`).
+// waiting pages when they change or requests move to another Claude account,
+// and optionally appends quota readings and forecasts to the local history
+// (`daten/verlauf.jsonl`).
 
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import { watchFile } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { claudeAgentAccounts, listAccounts } from './claude-agent.js';
+import { activeAccount, claudeAgentAccounts, listAccounts, switcherFile } from './claude-agent.js';
 import { buildForecast, weeklyWindowLength } from './forecast.js';
 import { modelKey, normalizeSettings } from './settings.js';
 
@@ -210,7 +212,9 @@ const saveSettings = async (next) => {
 };
 
 let accessVersion = 0;
-const settingsAnswer = () => ({ version: settingsVersion, accessVersion, settings });
+/** The Claude account new requests run on, by its key; null with fewer than two. */
+let activeKey = activeAccount({ home: os.homedir() });
+const settingsAnswer = () => ({ version: settingsVersion, accessVersion, activeAccount: activeKey, settings });
 
 const notifyPages = () => {
   settingsVersion = Math.max(settingsVersion + 1, Date.now());
@@ -278,7 +282,8 @@ const read = async () => {
 
   announceLimits(selectedModels);
   let shown = readings.filter(Boolean);
-  if (ids.includes('claude')) shown = withClaudeAccounts(shown, await claudeAccounts());
+  if (ids.includes('claude')) shown = withClaudeAccounts(shown, claudeAccounts());
+  updateActive();
   const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
   if (recording && settings.recordHistory) await recordHistory(forecast, lastRecorded);
   return forecast;
@@ -287,19 +292,28 @@ const read = async () => {
 // ----- Claude Agent accounts -----
 
 /** OpenCode's Claude Agent accounts, or null with fewer than two; their trouble must not hide the other providers. */
-const claudeAccounts = async () => {
+const claudeAccounts = () => {
   try {
-    return await claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames });
+    return claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames });
   } catch {
     return null;
   }
 };
 
+/** Not part of a reading: a click changes the account at any time, and the pages follow at once. */
+const updateActive = () => {
+  const next = activeAccount({ home: os.homedir() });
+  if (next === activeKey) return;
+  activeKey = next;
+  notifyPages();
+};
+watchFile(switcherFile(os.homedir()), { interval: 1000 }, updateActive);
+
 /**
- * OpenChamber's Claude reading with the account's name and state, the other
- * accounts right after it. Every Claude account follows one rule, whichever
- * way it is read: the windows its plan reports, the five-hour one included,
- * so an account whose plan has none shows its week only.
+ * OpenChamber's Claude reading with the account's name, the other accounts
+ * right after it. Every Claude account follows one rule, whichever way it is
+ * read: the windows its plan reports, the five-hour one included, so an account
+ * whose plan has none shows its week only.
  */
 const withClaudeAccounts = (readings, accounts) => {
   if (!accounts) return readings;
@@ -308,8 +322,8 @@ const withClaudeAccounts = (readings, accounts) => {
   if (at >= 0) {
     merged[at] = { ...merged[at], short: true };
     if (accounts.own) {
-      const { key, name, active } = accounts.own;
-      merged[at] = { ...merged[at], accountKey: key, displayName: name, active };
+      const { key, name } = accounts.own;
+      merged[at] = { ...merged[at], accountKey: key, displayName: name };
     }
   }
   merged.splice(at >= 0 ? at + 1 : merged.length, 0, ...accounts.readings);
