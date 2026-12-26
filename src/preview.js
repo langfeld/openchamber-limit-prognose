@@ -28,10 +28,10 @@ const codex = (used) => ({
 });
 const reading = (result, sampledAt, failure = null) => ({ id: result.providerId, name: result.providerName, result, sampledAt, failure });
 /** A Claude account as the service reads it from OpenCode's database. */
-const lastReply = (id, accountKey, name) => (now, windows, restingMinutes) => ({
+const lastReply = (id, accountKey, name) => (now, windows, restingMinutes, signIn = null) => ({
   id, accountKey, name, sampledAt: now, failure: null,
   result: { providerName: name, usage: { windows } },
-  short: true, passive: true, restingSince: now - restingMinutes * 60 * 1000,
+  short: true, passive: true, restingSince: now - restingMinutes * 60 * 1000, signIn,
 });
 const secondAccount = lastReply('claude-agent:claude-2', '~/.claude-2', 'Claude Max');
 /** The one OpenChamber reads, while it is signed out. */
@@ -76,11 +76,11 @@ const SCENARIOS = [
       activeAccount: '~/.claude-2',
       data: buildForecast({
         readings: [
-          signedOut(now, weekly('7d', 41, CLAUDE_RESET), 3 * 60),
+          signedOut(now, weekly('7d', 41, CLAUDE_RESET), 3 * 60, 'claude auth login'),
           secondAccount(now, {
             '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true },
             '7d': { usedPercent: 0, windowSeconds: 604800, resetAt: SECOND_RESET, idle: true },
-          }, 12 * 24 * 60),
+          }, 12 * 24 * 60, 'CLAUDE_CONFIG_DIR="$HOME/.claude-2" claude auth login'),
         ],
         now,
       }),
@@ -180,7 +180,7 @@ for (const [name, theme] of Object.entries(THEMES)) {
     const frame = document.createElement('div');
     frame.className = 'frame';
     const state = scenario.state(scenario.now);
-    frame.append(renderSection({ data: null, problem: null, loading: false, reading: false, onRefresh: null, ...state, messages, now: scenario.now, dayMarks }));
+    frame.append(renderSection({ data: null, problem: null, loading: false, reading: false, onCopy: () => {}, onRefresh: null, ...state, messages, now: scenario.now, dayMarks }));
     panel.append(frame);
     box.append(panel);
     section.append(box);

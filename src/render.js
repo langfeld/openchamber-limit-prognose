@@ -186,6 +186,18 @@ const providerHead = (provider, activeAccount, messages) => {
   return head;
 };
 
+/** What to run in a terminal to sign an account in that may be signed out, with a button that copies it. */
+const signInNote = (command, messages, onCopy) => {
+  const text = messages.signIn;
+  const copy = el('button', 'lp-pill', text.copy);
+  copy.type = 'button';
+  copy.title = text.copyHint;
+  copy.addEventListener('click', () => onCopy(command));
+  const node = el('div', 'lp-sign-in', el('span', null, text.again), copy, el('code', 'lp-command', command));
+  node.title = text.hint;
+  return node;
+};
+
 const reason = (failure, messages) => {
   if (!failure) return messages.reasons.failed;
   if ((failure.code === 'provider' || failure.code === 'failed') && failure.detail) return failure.detail;
@@ -202,7 +214,7 @@ const reason = (failure, messages) => {
  * cuts the bars at the end of each day. `onRefresh` draws a refresh control of
  * its own, for a host that takes no header controls.
  */
-export const renderSection = ({ data, problem, loading, reading, messages, now, activeAccount, dayMarks, onRefresh }) => {
+export const renderSection = ({ data, problem, loading, reading, messages, now, activeAccount, dayMarks, onCopy, onRefresh }) => {
   const root = el('div', 'lp');
   if (!data) {
     root.append(el('p', 'lp-note', loading ? messages.loading : (messages.errors[problem] ?? messages.errors.failed)));
@@ -211,8 +223,9 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
   if (data.providers.length === 0) root.append(el('p', 'lp-note', data.allHidden ? messages.allHidden : messages.none));
   for (const provider of data.providers) {
     root.append(providerHead(provider, activeAccount, messages));
+    const signIn = provider.signIn ? signInNote(provider.signIn, messages, onCopy) : '';
     if (provider.error) {
-      root.append(el('p', 'lp-note', messages.unavailable(reason(provider.error, messages))));
+      root.append(el('p', 'lp-note', messages.unavailable(reason(provider.error, messages))), signIn);
       continue;
     }
     if (provider.stale) {
@@ -223,6 +236,7 @@ export const renderSection = ({ data, problem, loading, reading, messages, now, 
     if (provider.passive && provider.restingSince !== null && now - provider.restingSince > RESTING_NOTE_MS) {
       root.append(el('p', 'lp-note', messages.resting(formatStamp(provider.restingSince, now, messages))));
     }
+    root.append(signIn);
     for (const window of provider.windows) root.append(renderWindow(window, provider, now, messages, dayMarks));
   }
   const foot = el('p', 'lp-foot', messages.updated(formatStamp(data.fetchedAt, now, messages)));

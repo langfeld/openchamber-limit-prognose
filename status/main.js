@@ -1840,6 +1840,14 @@ ${GUEST_UI_LOOK_CSS}`;
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
     idle: "frei, seit dem Reset unbenutzt",
     resting: (time) => `Stand der letzten Antwort: ${time}`,
+    signIn: {
+      again: "Neu anmelden, falls n\xF6tig:",
+      hint: "Eine Anmeldung bei Claude l\xE4uft nach einiger Zeit ab. Bei einem Konto, das ruht, f\xE4llt das erst mit der n\xE4chsten Anfrage auf. Der Befehl geh\xF6rt ins Terminal.",
+      copy: "kopieren",
+      copyHint: "Den Befehl kopieren. Im Terminal ausgef\xFChrt, meldet er dieses Konto wieder an.",
+      copied: "Befehl kopiert. F\xFChre ihn im Terminal aus.",
+      copyFailed: "Kopieren hat nicht geklappt. Markiere den Befehl und kopiere ihn von Hand."
+    },
     today: "heute",
     tomorrow: "morgen",
     ok: "reicht",
@@ -1958,6 +1966,14 @@ ${GUEST_UI_LOOK_CSS}`;
     activeHint: "New requests from OpenCode run on this account right now.",
     idle: "free, unused since the reset",
     resting: (time) => `As of its last reply: ${time}`,
+    signIn: {
+      again: "Sign in again if needed:",
+      hint: "A Claude login runs out after some time. On an account at rest this shows only with its next request. The command is for a terminal.",
+      copy: "copy",
+      copyHint: "Copy the command. Run in a terminal, it signs this account in again.",
+      copied: "Command copied. Run it in a terminal.",
+      copyFailed: "Copying did not work. Select the command and copy it yourself."
+    },
     today: "today",
     tomorrow: "tomorrow",
     ok: "lasts",
@@ -2294,12 +2310,22 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return head;
   };
+  var signInNote = (command, messages2, onCopy) => {
+    const text = messages2.signIn;
+    const copy = el2("button", "lp-pill", text.copy);
+    copy.type = "button";
+    copy.title = text.copyHint;
+    copy.addEventListener("click", () => onCopy(command));
+    const node = el2("div", "lp-sign-in", el2("span", null, text.again), copy, el2("code", "lp-command", command));
+    node.title = text.hint;
+    return node;
+  };
   var reason = (failure, messages2) => {
     if (!failure) return messages2.reasons.failed;
     if ((failure.code === "provider" || failure.code === "failed") && failure.detail) return failure.detail;
     return messages2.reasons[failure.code] ?? messages2.reasons.failed;
   };
-  var renderSection = ({ data: data2, problem: problem2, loading: loading2, reading, messages: messages2, now, activeAccount: activeAccount2, dayMarks, onRefresh }) => {
+  var renderSection = ({ data: data2, problem: problem2, loading: loading2, reading, messages: messages2, now, activeAccount: activeAccount2, dayMarks, onCopy, onRefresh }) => {
     const root2 = el2("div", "lp");
     if (!data2) {
       root2.append(el2("p", "lp-note", loading2 ? messages2.loading : messages2.errors[problem2] ?? messages2.errors.failed));
@@ -2308,8 +2334,9 @@ ${GUEST_UI_LOOK_CSS}`;
     if (data2.providers.length === 0) root2.append(el2("p", "lp-note", data2.allHidden ? messages2.allHidden : messages2.none));
     for (const provider of data2.providers) {
       root2.append(providerHead(provider, activeAccount2, messages2));
+      const signIn = provider.signIn ? signInNote(provider.signIn, messages2, onCopy) : "";
       if (provider.error) {
-        root2.append(el2("p", "lp-note", messages2.unavailable(reason(provider.error, messages2))));
+        root2.append(el2("p", "lp-note", messages2.unavailable(reason(provider.error, messages2))), signIn);
         continue;
       }
       if (provider.stale) {
@@ -2320,6 +2347,7 @@ ${GUEST_UI_LOOK_CSS}`;
       if (provider.passive && provider.restingSince !== null && now - provider.restingSince > RESTING_NOTE_MS) {
         root2.append(el2("p", "lp-note", messages2.resting(formatStamp(provider.restingSince, now, messages2))));
       }
+      root2.append(signIn);
       for (const window2 of provider.windows) root2.append(renderWindow(window2, provider, now, messages2, dayMarks));
     }
     const foot = el2("p", "lp-foot", messages2.updated(formatStamp(data2.fetchedAt, now, messages2)));
@@ -2378,6 +2406,13 @@ body {
 .lp-caption { margin-top: ${space(0.3125)}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; }
 .lp-note { margin: 0; padding: ${space(0.25)} 0 ${space(0.375)}; font-size: 0.75rem; }
 .lp-provider + .lp-note { padding-top: 0; }
+.lp-sign-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: ${space(0.125)} ${space(0.5)}; padding-bottom: ${space(0.375)}; font-size: 0.75rem; }
+.lp-note:has(+ .lp-sign-in) { padding-bottom: ${space(0.125)}; }
+.lp-command { flex: 1 0 100%; overflow-wrap: anywhere; font-family: var(--oc-mono, ui-monospace, monospace); font-size: 0.6875rem; user-select: all; }
+.lp-pill { position: relative; flex: none; padding: 0 ${space(0.4375)}; border: 0; border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-muted, GrayText) 45%, transparent); color: inherit; font-family: inherit; font-size: 0.625rem; line-height: 1.6; white-space: nowrap; cursor: pointer; }
+/* Easier to hit than it looks. Sideways it would reach beyond the frame. */
+.lp-pill::after { content: ''; position: absolute; inset: ${space(-0.375)} 0; }
+.lp-pill:hover, .lp-pill:focus-visible { color: var(--oc-fg, CanvasText); background: color-mix(in srgb, var(--oc-muted, GrayText) 14%, transparent); box-shadow: inset 0 0 0 1px var(--oc-muted, GrayText); outline: none; }
 .lp-foot { margin: 0; font-size: 0.6875rem; }
 .lp-refresh { display: inline-flex; vertical-align: middle; margin-inline-start: ${space(0.25)}; padding: 0 ${space(0.25)}; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .lp-refresh svg { width: 0.875rem; height: 0.875rem; }
@@ -2469,6 +2504,7 @@ body {
       now: Date.now(),
       activeAccount,
       dayMarks: settings.dayMarks,
+      onCopy: (command) => void copyCommand(command),
       onRefresh: controlsShown ? null : () => void load(true)
     }));
   };
@@ -2607,6 +2643,12 @@ body {
     const body = JSON.parse(result.body);
     if (result.status !== 200 || typeof body?.version !== "number") throw new Error("settings unavailable");
     applySettings(body.version, body.settings, body.accessVersion, body.activeAccount);
+  };
+  var copyCommand = async (command) => {
+    const { copied, copyFailed } = messages.signIn;
+    const toast = await host.writeClipboard(command).then(() => ({ kind: "success", message: copied }), () => ({ kind: "error", message: copyFailed }));
+    await host.toast(toast).catch(() => {
+    });
   };
   var followSettings = async () => {
     for (; ; ) {

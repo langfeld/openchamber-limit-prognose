@@ -689,6 +689,8 @@ describe('Claude Agent accounts', () => {
     ]);
     const [pro] = body.providers;
     assert.deepEqual([pro.accountKey, pro.restingSince, pro.stale, pro.error], ['~/.claude', proReplyAt, null, null]);
+    // It is known to be signed out. The other one has replied an hour ago.
+    assert.deepEqual(body.providers.map(({ signIn }) => signIn), ['claude auth login', null, null]);
     assert.deepEqual(pro.windows.map(({ key, usedPercent }) => [key, usedPercent]), [['window-7d', 80]]);
     // The settings page keeps offering Claude, so that saving another choice there does not lose it.
     const { body: choices } = await askJson('GET', '/providers');
@@ -708,7 +710,7 @@ describe('Claude Agent accounts', () => {
     assert.deepEqual([stale.stale?.code, stale.passive, stale.windows[0].usedPercent], ['provider', false, 97]);
     await pause(behavior.resetAt - Date.now() + 50);
     const replied = await own();
-    assert.deepEqual([replied.stale, replied.passive, replied.name, replied.windows[0].usedPercent], [null, true, 'Claude Pro', 80]);
+    assert.deepEqual([replied.stale, replied.passive, replied.name, replied.windows[0].usedPercent, replied.signIn], [null, true, 'Claude Pro', 80, null]);
     behavior.claude = 'ok';
     assert.equal((await own()).passive, false);
   });
@@ -720,6 +722,7 @@ describe('Claude Agent accounts', () => {
     await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
     const rested = (await refresh()).body.providers[1];
     assert.deepEqual([rested.name, rested.error, rested.restingSince], ['Claude (~/.claude-3)', null, restedAt]);
+    assert.equal(rested.signIn, 'CLAUDE_CONFIG_DIR="$HOME/.claude-3" claude auth login');
     const [{ status, usedPercent, resetAt }] = rested.windows;
     assert.deepEqual([status, usedPercent, Math.round((resetAt - restedAt) / HOUR / 24)], ['idle', 0, 25]);
   });

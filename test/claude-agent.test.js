@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 
 import {
-  accountKey, activeAccount, claudeAgentAccounts, listAccounts, parseJsonc, readFolders, readNewest, switcherFile, toUsageWindows,
+  accountKey, activeAccount, claudeAgentAccounts, listAccounts, parseJsonc, readFolders, readNewest, signInCommand, switcherFile, toUsageWindows,
 } from '../service/claude-agent.js';
 import { unified, writeOpenCodeDatabase, writeSession } from './opencode-db.js';
 
@@ -243,7 +243,7 @@ describe('claudeAgentAccounts', () => {
     const { own, readings: [other] } = claudeAgentAccounts({ home, now, names, ownToo: true, database });
     const { result, ...reading } = own.reading;
     assert.deepEqual(reading, {
-      id: 'claude', accountKey: '~/.claude', name: 'Claude Pro', sampledAt: now, failure: null, short: true, restingSince: now - 30 * 60 * 1000, passive: true,
+      id: 'claude', accountKey: '~/.claude', name: 'Claude Pro', sampledAt: now, failure: null, short: true, restingSince: now - 30 * 60 * 1000, passive: true, signIn: null,
     });
     assert.equal(result.usage.windows['7d'].usedPercent, 90);
     assert.deepEqual([other.id, other.restingSince], ['claude-agent:claude-2', now - 2 * HOUR]);
@@ -271,6 +271,57 @@ describe('claudeAgentAccounts', () => {
     assert.equal(before.restingSince, now - 2 * HOUR);
     assert.deepEqual(read(known), before);
     assert.equal(read(new Map()).failure.code, 'unused');
+  });
+
+  it('says how to sign in an account whose login may have run out unnoticed', (t) => {
+    const other = path.join(home, 'long-rest');
+    const COMMAND = 'CLAUDE_CONFIG_DIR="$HOME/.claude-2" claude auth login';
+    const second = path.join(other, '.claude-2');
+    const login = path.join(second, '.credentials.json');
+    const files = [path.join(other, 'opencode.json')];
+    fs.mkdirSync(path.join(other, '.claude'), { recursive: true });
+    fs.writeFileSync(files[0], JSON.stringify({ providers: { 'claude-agent': { settings: { configDir: ['~/.claude', '~/.claude-2'] } } } }));
+    writeSession(second, 's1', now - DAY);
+    writeOpenCodeDatabase(path.join(other, 'opencode.db'), { replies: [{ id: 'r1', chat: 'ses_1', at: now - DAY, windows: unified({ seven: [0.5, now + DAY] }), claudeSession: 's1' }] });
+    t.after(() => fs.rmSync(other, { recursive: true }));
+    const signIn = (at, more = {}) => claudeAgentAccounts({ home: other, now: at, files, database: path.join(other, 'opencode.db'), ...more }).readings[0].signIn;
+    const loginAt = (at) => {
+      fs.writeFileSync(login, 'nobody reads this');
+      fs.utimesSync(login, at / 1000, at / 1000);
+    };
+    // Eight days without a reply, also where the login is kept elsewhere.
+    assert.deepEqual([signIn(now + 6.9 * DAY), signIn(now + 7.1 * DAY)], [null, COMMAND]);
+    loginAt(now - DAY);
+    assert.deepEqual([signIn(now + 6.9 * DAY), signIn(now + 7.1 * DAY)], [null, COMMAND]);
+    // Signed in since: a new login and no session after it. That does not last for ever either.
+    const later = now + 20 * DAY;
+    loginAt(later - 9 * DAY);
+    assert.equal(signIn(later), COMMAND);
+    loginAt(later - HOUR);
+    assert.equal(signIn(later), null);
+    // Claude Code empties a login that has run out, and then writes that into the session.
+    writeSession(second, 's2', later - HOUR + 300);
+    assert.equal(signIn(later), COMMAND);
+    // An unreadable database says nothing about any login.
+    assert.equal(signIn(later, { database: path.join(other, 'missing.db') }), null);
+  });
+
+  it('says so for an account that has never replied, unless it was signed in lately, and for OpenChamber\'s own one at once', (t) => {
+    writeConfig(['~/.claude', '~/.claude-3']);
+    const third = path.join(home, '.claude-3');
+    fs.mkdirSync(third);
+    t.after(() => fs.rmSync(third, { recursive: true }));
+    const read = (more) => claudeAgentAccounts({ home, now, database, ownToo: true, ...more });
+    assert.deepEqual([read().own.reading.signIn, read().readings[0].signIn], [null, 'CLAUDE_CONFIG_DIR="$HOME/.claude-3" claude auth login']);
+    fs.writeFileSync(path.join(third, '.credentials.json'), 'nobody reads this');
+    fs.utimesSync(path.join(third, '.credentials.json'), now / 1000, now / 1000);
+    assert.deepEqual([read({ signedOut: true }).own.reading.signIn, read().readings[0].signIn], ['claude auth login', null]);
+  });
+
+  it('signs in the right folder, on Windows in PowerShell', () => {
+    assert.equal(signInCommand('~/.claude'), 'claude auth login');
+    assert.equal(signInCommand('/work/claude', 'darwin'), 'CLAUDE_CONFIG_DIR="/work/claude" claude auth login');
+    assert.equal(signInCommand('~/.claude-2', 'win32'), '$env:CLAUDE_CONFIG_DIR = "$HOME/.claude-2"; claude auth login');
   });
 
   it('names an account by its folder without a name of its own', () => {

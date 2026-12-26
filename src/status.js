@@ -67,6 +67,7 @@ const render = () => {
     now: Date.now(),
     activeAccount,
     dayMarks: settings.dayMarks,
+    onCopy: (command) => void copyCommand(command),
     onRefresh: controlsShown ? null : () => void load(true),
   }));
 };
@@ -222,6 +223,13 @@ const readSettings = async (path, query) => {
   const body = JSON.parse(result.body);
   if (result.status !== 200 || typeof body?.version !== 'number') throw new Error('settings unavailable');
   applySettings(body.version, body.settings, body.accessVersion, body.activeAccount);
+};
+
+/** Puts the command that signs an account in on the clipboard. */
+const copyCommand = async (command) => {
+  const { copied, copyFailed } = messages.signIn;
+  const toast = await host.writeClipboard(command).then(() => ({ kind: 'success', message: copied }), () => ({ kind: 'error', message: copyFailed }));
+  await host.toast(toast).catch(() => {});
 };
 
 /** Waits on the service for changed settings for as long as the frame lives. */

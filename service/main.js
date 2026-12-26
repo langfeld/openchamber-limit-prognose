@@ -289,7 +289,7 @@ const read = async () => {
   // Signed out, Claude is no longer among the configured providers. Its accounts are still OpenCode's.
   if (!chosen || chosen.includes('claude')) {
     const own = shown.find((reading) => reading.id === 'claude');
-    shown = withClaudeAccounts(shown, claudeAccounts(!own || outdated(own)));
+    shown = withClaudeAccounts(shown, claudeAccounts({ ownToo: !own || outdated(own), signedOut: !own }));
   }
   updateActive();
   const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
@@ -305,9 +305,9 @@ const outdated = ({ result, failure }) => failure !== null
 
 const lastReplies = new Map();
 /** OpenCode's Claude Agent accounts, or null with fewer than two; their trouble must not hide the other providers. */
-const claudeAccounts = (ownToo) => {
+const claudeAccounts = (ownAccount) => {
   try {
-    return claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames, ownToo, known: lastReplies });
+    return claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames, known: lastReplies, ...ownAccount });
   } catch {
     return null;
   }

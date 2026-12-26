@@ -2342,6 +2342,14 @@ ${GUEST_UI_LOOK_CSS}`;
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
     idle: "frei, seit dem Reset unbenutzt",
     resting: (time) => `Stand der letzten Antwort: ${time}`,
+    signIn: {
+      again: "Neu anmelden, falls n\xF6tig:",
+      hint: "Eine Anmeldung bei Claude l\xE4uft nach einiger Zeit ab. Bei einem Konto, das ruht, f\xE4llt das erst mit der n\xE4chsten Anfrage auf. Der Befehl geh\xF6rt ins Terminal.",
+      copy: "kopieren",
+      copyHint: "Den Befehl kopieren. Im Terminal ausgef\xFChrt, meldet er dieses Konto wieder an.",
+      copied: "Befehl kopiert. F\xFChre ihn im Terminal aus.",
+      copyFailed: "Kopieren hat nicht geklappt. Markiere den Befehl und kopiere ihn von Hand."
+    },
     today: "heute",
     tomorrow: "morgen",
     ok: "reicht",
@@ -2460,6 +2468,14 @@ ${GUEST_UI_LOOK_CSS}`;
     activeHint: "New requests from OpenCode run on this account right now.",
     idle: "free, unused since the reset",
     resting: (time) => `As of its last reply: ${time}`,
+    signIn: {
+      again: "Sign in again if needed:",
+      hint: "A Claude login runs out after some time. On an account at rest this shows only with its next request. The command is for a terminal.",
+      copy: "copy",
+      copyHint: "Copy the command. Run in a terminal, it signs this account in again.",
+      copied: "Command copied. Run it in a terminal.",
+      copyFailed: "Copying did not work. Select the command and copy it yourself."
+    },
     today: "today",
     tomorrow: "tomorrow",
     ok: "lasts",

@@ -45,6 +45,13 @@ body {
 .lp-caption { margin-top: ${space(0.3125)}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; }
 .lp-note { margin: 0; padding: ${space(0.25)} 0 ${space(0.375)}; font-size: 0.75rem; }
 .lp-provider + .lp-note { padding-top: 0; }
+.lp-sign-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: ${space(0.125)} ${space(0.5)}; padding-bottom: ${space(0.375)}; font-size: 0.75rem; }
+.lp-note:has(+ .lp-sign-in) { padding-bottom: ${space(0.125)}; }
+.lp-command { flex: 1 0 100%; overflow-wrap: anywhere; font-family: var(--oc-mono, ui-monospace, monospace); font-size: 0.6875rem; user-select: all; }
+.lp-pill { position: relative; flex: none; padding: 0 ${space(0.4375)}; border: 0; border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-muted, GrayText) 45%, transparent); color: inherit; font-family: inherit; font-size: 0.625rem; line-height: 1.6; white-space: nowrap; cursor: pointer; }
+/* Easier to hit than it looks. Sideways it would reach beyond the frame. */
+.lp-pill::after { content: ''; position: absolute; inset: ${space(-0.375)} 0; }
+.lp-pill:hover, .lp-pill:focus-visible { color: var(--oc-fg, CanvasText); background: color-mix(in srgb, var(--oc-muted, GrayText) 14%, transparent); box-shadow: inset 0 0 0 1px var(--oc-muted, GrayText); outline: none; }
 .lp-foot { margin: 0; font-size: 0.6875rem; }
 .lp-refresh { display: inline-flex; vertical-align: middle; margin-inline-start: ${space(0.25)}; padding: 0 ${space(0.25)}; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .lp-refresh svg { width: 0.875rem; height: 0.875rem; }

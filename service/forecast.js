@@ -111,9 +111,10 @@ export const forecastWindow = (window, now, windowMs = WEEK_MS, sampledAt = now)
  *
  * Claude Agent accounts (`claude-agent.js`) add `accountKey`, which names them
  * by real folder, `displayName`, which replaces the provider's own, `short`,
- * which shows their five-hour window too, and `passive` with `restingSince`
- * for values that come from the account's newest reply. A five-hour window
- * without a reset time and with nothing used has not begun and shows as `idle`.
+ * which shows their five-hour window too, `passive` with `restingSince` for
+ * values that come from the account's newest reply, and `signIn`, the command
+ * for one that may be signed out. A five-hour window without a reset time and
+ * with nothing used has not begun and shows as `idle`.
  *
  * Providers without a window to show are left out, also when their latest
  * read failed. A provider with earlier windows keeps them, marked `stale`; one
@@ -136,6 +137,7 @@ export const buildForecast = ({ readings, selectedModels = {}, now }) => {
       error: null,
       passive: reading.passive === true,
       restingSince: finite(reading.restingSince),
+      signIn: reading.signIn ?? null,
     };
     if (!result) {
       provider.error = failure ?? { code: 'failed', detail: null };

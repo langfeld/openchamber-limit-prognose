@@ -20,6 +20,10 @@
 // The account OpenChamber reads is read the same way once OpenChamber cannot:
 // when it is signed out, or has rested until its access ran out.
 //
+// A login runs out in time, which shows only with the next request. So an
+// account that has rested for long says how to sign it in (`signIn`), unless
+// that was just done. Of its login only the time the file changed is read.
+//
 // These are formats of their own, not interfaces. When the database changes,
 // the accounts read from it report `database` instead of values.
 
@@ -32,6 +36,8 @@ const { DatabaseSync } = await import('node:sqlite').catch(() => ({}));
 const PLUGIN_ID = 'opencode.provider.claude-agent';
 /** How far before an account's last use its newest reply is looked for. It may have been used outside OpenCode since. */
 export const LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
+/** The login of an account without a reply for longer than this may have run out unnoticed. */
+const LONG_REST_MS = 8 * 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const WEEK = 'seven_day';
 /** The windows a reply carries, under the labels OpenChamber gives them, with their length. */
@@ -164,6 +170,30 @@ const lastUsed = (folder) => {
   return times.length > 0 ? Math.max(...times) : Infinity;
 };
 
+/** When the login of an account last changed. Null where Claude Code keeps it elsewhere, as on a Mac. What the file says stays unread. */
+const loginChangedAt = (folder) => {
+  try {
+    return fs.statSync(path.join(folder, '.credentials.json')).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Whether the login of an account may have run out: no reply for long, and no
+ * new login since. The request that finds it run out changes the file as well,
+ * for Claude Code then empties it. But the session grows after that, while
+ * signing in leaves the sessions alone.
+ */
+const mayBeSignedOut = (folder, repliedAt, now) => {
+  const longAgo = (at) => now - at > LONG_REST_MS;
+  if (!longAgo(repliedAt ?? 0)) return false;
+  const login = loginChangedAt(folder);
+  if (login === null || longAgo(login)) return true;
+  const used = lastUsed(folder);
+  return used !== Infinity && used >= login;
+};
+
 /**
  * Tells which account's folder a Claude session ran in, null when that is
  * unclear. The files settle it, unless accounts share them. Then the
@@ -285,6 +315,13 @@ const displayName = (folder, names, plain) => {
   return plain ? BRAND : `${BRAND} (${folder.key})`;
 };
 
+/** What to run in a terminal to sign an account in again, by its key, in the words of OpenCode. */
+export const signInCommand = (key, platform = process.platform) => {
+  if (key === '~/.claude') return 'claude auth login';
+  if (platform === 'win32') return `$env:CLAUDE_CONFIG_DIR = "${key.replace(/^~/, '$HOME')}"; claude auth login`;
+  return `CLAUDE_CONFIG_DIR="${key.replace(/^~/, '$HOME')}" claude auth login`;
+};
+
 /** The accounts of OpenCode's config with their names, for the settings page; empty with fewer than two. */
 export const listAccounts = (home, names = {}, files) => {
   const folders = readFolders(home, files);
@@ -297,12 +334,14 @@ export const listAccounts = (home, names = {}, files) => {
  * name for OpenChamber's own Claude reading when its folder (`~/.claude`) is
  * one of them, and `readings` for the others in the config's order, read from
  * OpenCode's database as of `now`: `short` asks for their 5-hour window too,
- * `restingSince` is the time of the account's newest reply. With `ownToo` such a
- * reading comes for OpenChamber's account as well, as `own.reading`. `known`
- * keeps the newest replies from one call to the next: a request counts as the
- * last use of its account while it runs, long before its own reply is there.
+ * `restingSince` is the time of the account's newest reply, and `signIn` the
+ * command for an account that may be signed out. With `ownToo` such a reading
+ * comes for OpenChamber's account as well, as `own.reading`; `signedOut` says
+ * that OpenChamber finds no login there. `known` keeps the newest replies from
+ * one call to the next: a request counts as the last use of its account while
+ * it runs, long before its own reply is there.
  */
-export const claudeAgentAccounts = ({ home, now, names = {}, ownToo = false, files, database = databaseFile(home), known = new Map() }) => {
+export const claudeAgentAccounts = ({ home, now, names = {}, ownToo = false, signedOut = false, files, database = databaseFile(home), known = new Map() }) => {
   const folders = readFolders(home, files);
   if (!folders || folders.length < 2) return null;
   const homeClaude = realFolder(path.join(home, '.claude'));
@@ -310,7 +349,7 @@ export const claudeAgentAccounts = ({ home, now, names = {}, ownToo = false, fil
   const others = folders.filter((folder) => folder !== own);
   const wanted = own && ownToo ? folders : others;
   const replies = readNewest({ file: database, home, now, folders, wanted: wanted.map((folder) => folder.real) });
-  const readingOf = (folder, id, name) => {
+  const readingOf = (folder, id, name, out = false) => {
     const newest = replies && (replies.get(folder.real) ?? known.get(folder.real));
     if (newest) known.set(folder.real, newest);
     return {
@@ -323,12 +362,13 @@ export const claudeAgentAccounts = ({ home, now, names = {}, ownToo = false, fil
       short: true,
       restingSince: newest?.at ?? null,
       passive: true,
+      signIn: out || (replies && mayBeSignedOut(folder.real, newest?.at, now)) ? signInCommand(folder.key) : null,
     };
   };
   const ownName = own && displayName(own, names, true);
   const used = new Set();
   return {
-    own: own ? { key: own.key, name: ownName, reading: ownToo ? readingOf(own, 'claude', ownName) : null } : null,
+    own: own ? { key: own.key, name: ownName, reading: ownToo ? readingOf(own, 'claude', ownName, signedOut) : null } : null,
     readings: others.map((folder) => {
       let id = `claude-agent:${slug(folder.key)}`;
       while (used.has(id)) id += '-';
