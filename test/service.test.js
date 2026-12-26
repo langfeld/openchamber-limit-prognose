@@ -100,10 +100,10 @@ const news = async (since) => {
   return null;
 };
 /** A second service on the same data folder stands in for a restarted one. Answers with its first reply to `first`. */
-const startAgain = async (first) => {
+const startAgain = async (first, { node = [], env = {} } = {}) => {
   const port = await freePort();
-  const restarted = spawn(process.execPath, [SERVICE], {
-    env: { PATH: process.env.PATH, HOME: home, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, LIMIT_PROGNOSE_DATA_DIR: dataDir },
+  const restarted = spawn(process.execPath, [...node, SERVICE], {
+    env: { PATH: process.env.PATH, HOME: home, OPENCHAMBER_SERVICE_PORT: String(port), OPENCHAMBER_SERVICE_TOKEN: TOKEN, LIMIT_PROGNOSE_DATA_DIR: dataDir, ...env },
     stdio: 'ignore',
   });
   const read = (path) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${TOKEN}` } });
@@ -119,6 +119,16 @@ const startAgain = async (first) => {
   restarted.kill();
   throw new Error('the second service did not answer');
 };
+/** As on a busy machine: the service goes on only once the program it started has ended. */
+const LATE = `data:text/javascript,${encodeURIComponent(`
+  import { ChildProcess } from 'node:child_process';
+  const { spawn } = ChildProcess.prototype;
+  ChildProcess.prototype.spawn = function (...args) {
+    const result = spawn.apply(this, args);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    return result;
+  };
+`)}`;
 /** A refresh after the service's minimum wait between refreshes. */
 const refresh = async () => {
   await pause(REFRESH_MIN_MS + 50);
@@ -532,6 +542,15 @@ print(json.dumps({"data": data}))
     assert.equal((await ask('/disconnect', null, { method: 'POST' })).status, 401);
     assert.equal((await askJson('POST', '/disconnect')).status, 200);
     assert.equal((await askJson('GET', '/forecast')).body.error, 'denied');
+  });
+
+  it('takes the answer of a helper that has ended before the service closes its stdin', async () => {
+    const { read, stop } = await startAgain('/health', { node: ['--import', LATE], env: { LIMIT_PROGNOSE_ACCESS: accessScript } });
+    try {
+      assert.deepEqual(await (await read('/providers')).json(), { error: 'denied' });
+    } finally {
+      stop();
+    }
   });
 
   it('names a helper that does not start', async () => {

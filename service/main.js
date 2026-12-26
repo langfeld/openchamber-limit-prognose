@@ -141,7 +141,8 @@ const access = (args, timeoutMs, password = '') => new Promise((resolve, reject)
       reject(new Failure('helper'));
     }
   });
-  child.stdin.on('error', () => reject(new Failure('helper')));
+  // A helper that needs no input can be done before this gets there. Its answer counts.
+  child.stdin.on('error', () => {});
   child.stdin.end(password);
 });
 
