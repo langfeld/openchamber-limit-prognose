@@ -12,7 +12,7 @@ Erweiterung für OpenChamber (ab 2.6.0). Sie zeigt im Arbeitsstatus-Panel rechts
 
 Der Strich und der Tag im Hinweis folgen der Uhr, auch wenn das Neuladen fehlschlägt. Verbrauch und Prognose stammen dann vom letzten erfolgreichen Abruf. Nach einem Neustart kann die Erweiterung dafür den letzten Eintrag im lokalen Verlauf nutzen, solange das Limit noch läuft.
 
-Das Tempo ist der Durchschnitt seit dem letzten Reset, Nächte und Pausen eingerechnet. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau. Fährst du mit der Maus über ein Limit, erscheint ein Hinweis mit den genauen Zahlen, mit Tagesmarken auch der laufende Tag und wie vielen Tagen Budget der Verbrauch entspricht. 🗘 im Kopf des Abschnitts lädt sofort neu.
+Das Tempo ist der Durchschnitt seit dem letzten Reset, Nächte und Pausen eingerechnet. Am ersten Tag nach einem Reset gibt es noch keine Prognose, die Leiste ist dann grau. Fährst du mit der Maus über ein Limit, erscheint ein Hinweis mit den genauen Zahlen, mit Tagesmarken auch der laufende Tag und wie vielen Tagen Budget der Verbrauch entspricht. Der Knopf im Kopf des Abschnitts lädt sofort neu.
 
 ## Mehrere Claude-Konten
 
@@ -93,9 +93,9 @@ Zum Entwickeln einmal `npm install`. Nach einer Änderung an `src/`: `npm run bu
 ## Grenzen
 
 - Der Dienst nutzt OpenChamber-intern `/api/quota/…`, keine offizielle Schnittstelle für Erweiterungen. Ändert ein Update sie, zeigt der Abschnitt einen Fehler, bis die Erweiterung angepasst ist. Dasselbe gilt für die Maße des Panels (300 px breit), aus denen die Abstände errechnet werden.
-- Im Kopf eines Abschnitts erlaubt OpenChamber Erweiterungen nur Text. Deshalb steht dort das Zeichen 🗘 statt des Icons aus „Nutzung“.
+- Im Kopf eines Abschnitts erlaubt OpenChamber Erweiterungen nur Text. Deshalb steht dort ein ähnliches Schriftzeichen statt des Icons aus „Nutzung“. Android kennt es nicht, dort erscheint ↻.
 - Mit einem Passwort für die Oberfläche bekommt der Dienst nur Werte, wenn er sich anmelden kann. Das geht mit der Desktop-App unter Linux, unter Windows und macOS nicht.
-- Jede Abfrage geht bis zum Anbieter durch. Der Dienst hält Antworten deshalb 5 Minuten vor und lädt auf 🗘 höchstens alle 30 Sekunden neu.
+- Jede Abfrage geht bis zum Anbieter durch. Der Dienst hält Antworten deshalb 5 Minuten vor und lädt über den Knopf höchstens alle 30 Sekunden neu.
 - Weitere Claude-Konten liest die Erweiterung aus der Datenbank von OpenCode (`~/.local/share/opencode/opencode.db`) und den Namen der Sitzungsdateien von Claude Code. Beides sind interne Formate, keine Schnittstellen. Ändert ein Update die Datenbank, steht bei diesen Konten „Datenbank von OpenCode nicht lesbar“, bis die Erweiterung angepasst ist. Die letzte Antwort eines Kontos sucht sie ab dessen letzter Nutzung 8 Tage zurück. Nutzung außerhalb von OpenCode, etwa auf claude.ai, zeigt erst die nächste Antwort über OpenCode.
 - Die Prognose rechnet linear: Verbrauch geteilt durch verstrichene Zeit. Eine ähnliche Prognose hat OpenChamber im August 2026 wegen schlechter Treffer nicht wieder aufgenommen (#2942). Der Verlauf in `daten/` soll zeigen, wie gut diese hier bei dir trifft.
 

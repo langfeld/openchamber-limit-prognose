@@ -2083,6 +2083,20 @@ ${GUEST_UI_LOOK_CSS}`;
   };
   var messagesFor = (locale) => String(locale ?? "").toLowerCase().startsWith("de") ? de : en;
 
+  // src/refresh-label.js
+  var SYMBOLS = ["\u{1F5D8}", "\u21BB"];
+  var MISSING = "\u{10FFFF}";
+  var refreshLabel = (word, pen = document.createElement("canvas").getContext("2d")) => {
+    if (!pen) return word;
+    pen.font = "32px sans-serif";
+    const shape = (text) => {
+      const size = pen.measureText(text);
+      return [size.width, size.actualBoundingBoxLeft, size.actualBoundingBoxRight, size.actualBoundingBoxAscent, size.actualBoundingBoxDescent].join();
+    };
+    const box = shape(MISSING);
+    return SYMBOLS.find((symbol) => shape(symbol) !== box) ?? word;
+  };
+
   // service/forecast.js
   var WEEK_MS = 7 * 24 * 60 * 60 * 1e3;
   var FIVE_HOURS_MS = 5 * 60 * 60 * 1e3;
@@ -2467,7 +2481,6 @@ body {
   var EVENT_DELAY_MS = 60 * 1e3;
   var RESET_RETRY_MS = 5 * 60 * 1e3;
   var SETTINGS_RETRY_MS = 5 * 1e3;
-  var REFRESH_LABEL = "\u{1F5D8}";
   var host = connectHost();
   var root = document.getElementById("root");
   var style = document.createElement("style");
@@ -2534,7 +2547,7 @@ body {
   };
   var publishControls = () => {
     if (!controlsSupported) return;
-    host.setStatusControls([{ kind: "button", id: "refresh", label: REFRESH_LABEL, disabled: inFlight > 0 }]).then(
+    host.setStatusControls([{ kind: "button", id: "refresh", label: refreshLabel(messages.refresh), disabled: inFlight > 0 }]).then(
       () => {
         if (controlsShown) return;
         controlsShown = true;

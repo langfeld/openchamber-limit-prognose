@@ -7,6 +7,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 
 import { normalizeSettings } from '../service/settings.js';
 import { messagesFor } from './i18n.js';
+import { refreshLabel } from './refresh-label.js';
 import { renderSection } from './render.js';
 import { STYLE } from './style.js';
 import { BASE_FONT_PX, barGeometry, hostRootPx, measureFrameWidth, spacingScaleFor } from './text-scale.js';
@@ -19,9 +20,6 @@ const EVENT_DELAY_MS = 60 * 1000;
 const RESET_RETRY_MS = 5 * 60 * 1000;
 /** Pause before waiting for settings again after the wait itself failed. */
 const SETTINGS_RETRY_MS = 5 * 1000;
-// Header controls carry text only; this character draws the two arrows of the
-// Usage section's refresh icon. Like that icon it is disabled while a read runs.
-const REFRESH_LABEL = '🗘';
 
 const host = connectHost();
 const root = document.getElementById('root');
@@ -98,9 +96,10 @@ const applyScale = () => {
   };
 };
 
+/** Like the Usage section's refresh icon, the button is disabled while a read runs. */
 const publishControls = () => {
   if (!controlsSupported) return;
-  host.setStatusControls([{ kind: 'button', id: 'refresh', label: REFRESH_LABEL, disabled: inFlight > 0 }]).then(
+  host.setStatusControls([{ kind: 'button', id: 'refresh', label: refreshLabel(messages.refresh), disabled: inFlight > 0 }]).then(
     () => {
       if (controlsShown) return;
       controlsShown = true;
