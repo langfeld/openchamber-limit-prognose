@@ -1839,7 +1839,7 @@ ${GUEST_UI_LOOK_CSS}`;
     active: "aktiv",
     activeHint: "Neue Anfragen von OpenCode laufen gerade \xFCber dieses Konto.",
     idle: "frei, seit dem Reset unbenutzt",
-    resting: (time) => `Stand der letzten Antwort \xFCber dieses Konto: ${time}`,
+    resting: (time) => `Stand der letzten Antwort: ${time}`,
     today: "heute",
     tomorrow: "morgen",
     ok: "reicht",
@@ -1873,7 +1873,8 @@ ${GUEST_UI_LOOK_CSS}`;
       exhausted: "Das Limit ist aufgebraucht.",
       resetAt: (reset) => `Reset: ${reset}.`,
       reset: "Die Woche hat neu begonnen. Die n\xE4chste Abfrage zeigt die neuen Werte.",
-      idle: "Seit dem letzten Reset lief nichts \xFCber dieses Konto. Das neue Fenster beginnt mit der n\xE4chsten Anfrage.",
+      idle: "Seit dem letzten Reset lief nichts \xFCber dieses Konto.",
+      idleShort: "Das neue Fenster beginnt mit der n\xE4chsten Anfrage.",
       unknown: "OpenChamber meldet f\xFCr dieses Limit keinen Anteil oder keinen Reset-Zeitpunkt.",
       mark: "Der Strich zeigt, wie viel bei gleichm\xE4\xDFiger Nutzung bis jetzt dran w\xE4re.",
       day: (day, days, budget) => `Tag ${day} von ${days}; verbraucht ist das Budget von ${budget} Tagen.`,
@@ -1885,7 +1886,7 @@ ${GUEST_UI_LOOK_CSS}`;
       denied: "OpenChamber verlangt eine Anmeldung",
       provider: "Fehler beim Anbieter",
       database: "die Datenbank von OpenCode ist nicht lesbar",
-      unused: "in den letzten 8 Tagen keine Antwort \xFCber dieses Konto",
+      unused: "keine Antwort \xFCber dieses Konto gefunden",
       failed: "unbekannter Fehler"
     },
     errors: {
@@ -1956,7 +1957,7 @@ ${GUEST_UI_LOOK_CSS}`;
     active: "active",
     activeHint: "New requests from OpenCode run on this account right now.",
     idle: "free, unused since the reset",
-    resting: (time) => `As of this account's last reply: ${time}`,
+    resting: (time) => `As of its last reply: ${time}`,
     today: "today",
     tomorrow: "tomorrow",
     ok: "lasts",
@@ -1989,7 +1990,8 @@ ${GUEST_UI_LOOK_CSS}`;
       exhausted: "The limit is used up.",
       resetAt: (reset) => `Reset: ${reset}.`,
       reset: "A new week has begun. The next reading shows its values.",
-      idle: "Nothing has run on this account since the last reset. The new window begins with its next request.",
+      idle: "Nothing has run on this account since the last reset.",
+      idleShort: "The new window begins with its next request.",
       unknown: "OpenChamber reports no share or no reset time for this limit.",
       mark: "The mark shows how much an even pace would have used by now.",
       day: (day, days, budget) => `Day ${day} of ${days}; the use equals ${budget} days of budget.`,
@@ -2001,7 +2003,7 @@ ${GUEST_UI_LOOK_CSS}`;
       denied: "OpenChamber asks for a sign-in",
       provider: "provider error",
       database: "OpenCode's database cannot be read",
-      unused: "no reply through this account in the last 8 days",
+      unused: "no reply through this account found",
       failed: "unknown error"
     },
     errors: {
@@ -2074,7 +2076,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var NO_FORECAST = { elapsedPercent: null, projectedPercent: null, exhaustAt: null, forecastFrom: null };
   var elapsedMs = ({ resetAt, windowMs }, at) => Math.max(0, windowMs - (resetAt - at));
   var windowAt = (window2, now) => {
-    if (window2.status === "idle" || window2.usedPercent === null || window2.resetAt === null) return window2;
+    if (window2.usedPercent === null || window2.resetAt === null) return window2;
     if (window2.resetAt <= now) return { ...window2, ...NO_FORECAST, status: "reset" };
     return { ...window2, elapsedPercent: elapsedMs(window2, now) / window2.windowMs * 100 };
   };
@@ -2130,7 +2132,11 @@ ${GUEST_UI_LOOK_CSS}`;
     if (sameDay(date, tomorrow)) return `${messages2.tomorrow}, ${formatTime(ms, messages2)}`;
     return weekdayTime(ms, messages2);
   };
-  var formatStamp = (ms, now, messages2) => sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages2) : weekdayTime(ms, messages2);
+  var WEEKDAY_MS = 6 * 24 * 60 * 60 * 1e3;
+  var formatStamp = (ms, now, messages2) => {
+    if (now - ms > WEEKDAY_MS) return formatReset(ms, now, messages2);
+    return sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages2) : weekdayTime(ms, messages2);
+  };
   var displayModelName = (name) => {
     const slash = name.indexOf("/");
     if (slash !== -1 && ["gemini", "antigravity"].includes(name.slice(0, slash))) return name.slice(slash + 1);
@@ -2217,7 +2223,7 @@ ${GUEST_UI_LOOK_CSS}`;
     } else if (window2.status === "reset") {
       lines.push(text.reset);
     } else if (window2.status === "idle") {
-      lines.push(text.idle);
+      lines.push(text.idle, reset === null ? text.idleShort : text.resetAt(reset));
     } else {
       lines.push(text.unknown);
     }

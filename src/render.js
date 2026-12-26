@@ -101,7 +101,7 @@ const tooltip = (window, provider, now, messages, dayMarks) => {
   } else if (window.status === 'reset') {
     lines.push(text.reset);
   } else if (window.status === 'idle') {
-    lines.push(text.idle);
+    lines.push(text.idle, reset === null ? text.idleShort : text.resetAt(reset));
   } else {
     lines.push(text.unknown);
   }

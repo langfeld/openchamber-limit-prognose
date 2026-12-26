@@ -28,10 +28,14 @@ export const formatMoment = (ms, now, messages) => {
   return weekdayTime(ms, messages);
 };
 
-/** When a reading was taken: the time today, else weekday and time. */
-export const formatStamp = (ms, now, messages) => (
-  sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages) : weekdayTime(ms, messages)
-);
+/** From this age on a weekday alone could mean another week. */
+const WEEKDAY_MS = 6 * 24 * 60 * 60 * 1000;
+
+/** When a reading was taken: the time today, weekday and time within the last days, else with the date. */
+export const formatStamp = (ms, now, messages) => {
+  if (now - ms > WEEKDAY_MS) return formatReset(ms, now, messages);
+  return sameDay(new Date(ms), new Date(now)) ? formatTime(ms, messages) : weekdayTime(ms, messages);
+};
 
 /** As OpenChamber's `getDisplayModelName`: an auth-source prefix is not part of the name. */
 export const displayModelName = (name) => {

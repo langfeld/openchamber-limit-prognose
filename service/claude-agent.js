@@ -14,7 +14,11 @@
 // - Claude Code keeps each session in its account's folder, in a file named
 //   after it. The names tell which account a reply came from.
 // The newest reply of an account holds its windows. An account at rest uses
-// nothing, so they stay right until they reset.
+// nothing, so they stay right until they reset. Its week then begins anew at the
+// same time as ever, so even an old reply tells when the running one ends.
+//
+// The account OpenChamber reads is read the same way once OpenChamber cannot:
+// when it is signed out, or has rested until its access ran out.
 //
 // These are formats of their own, not interfaces. When the database changes,
 // the accounts read from it report `database` instead of values.
@@ -26,11 +30,12 @@ import path from 'node:path';
 const { DatabaseSync } = await import('node:sqlite').catch(() => ({}));
 
 const PLUGIN_ID = 'opencode.provider.claude-agent';
-/** Older replies hold no window that still runs. */
+/** How far before an account's last use its newest reply is looked for. It may have been used outside OpenCode since. */
 export const LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
+const WEEK = 'seven_day';
 /** The windows a reply carries, under the labels OpenChamber gives them, with their length. */
-const WINDOWS = [['five_hour', '5h', 5 * 60 * 60], ['seven_day', '7d', 7 * 24 * 60 * 60]];
+const WINDOWS = [['five_hour', '5h', 5 * 60 * 60], [WEEK, '7d', 7 * 24 * 60 * 60]];
 /** The base of every account's name; the user's name for it follows. */
 export const BRAND = 'Claude';
 
@@ -182,9 +187,9 @@ const sessionFolders = (db, home, folders) => {
 };
 
 /**
- * The newest reply of each account within `LOOKBACK_MS`: its real folder → when
- * it came and its windows. Stops once every folder in `wanted` is found. Null
- * when the database cannot be read as expected.
+ * The newest replies of the accounts in `wanted`, and of others met on the way:
+ * real folder → when it came and its windows. Null when the database cannot be
+ * read as expected.
  */
 export const readNewest = ({ file, home, now, folders, wanted }) => fromDatabase(file, (db) => {
   const folderOf = sessionFolders(db, home, folders);
@@ -195,18 +200,23 @@ export const readNewest = ({ file, home, now, folders, wanted }) => fromDatabase
   };
   const replies = db.prepare(`SELECT id, time_created AS at, data FROM session_message
     WHERE time_created BETWEEN ? AND ? AND data LIKE '%"unifiedWindows"%' ORDER BY time_created DESC`);
-  // Spares an account at rest the search through all replies of the others since.
-  const until = Math.min(now, Math.max(...wanted.map(lastUsed)) + MINUTE_MS);
+  // From its last use back, which spares an account at rest the search through all replies of the others since.
+  const searches = wanted.map((folder) => ({ folder, until: Math.min(now, lastUsed(folder) + MINUTE_MS) })).sort((a, b) => b.until - a.until);
   const newest = new Map();
-  for (const { id, at, data } of replies.iterate(now - LOOKBACK_MS, until)) {
-    const message = parse(data);
-    if (message?.model?.providerID !== 'claude-agent') continue;
-    const windows = message.native?.rateLimit?.unifiedWindows;
-    if (!windows || typeof windows !== 'object') continue;
-    const folder = folderOf(sessionOf(id));
-    if (!folder || newest.has(folder)) continue;
-    newest.set(folder, { at: Number(at), windows });
-    if (wanted.every((real) => newest.has(real))) break;
+  let reached = Infinity;
+  for (const { folder: sought, until } of searches) {
+    if (newest.has(sought)) continue;
+    for (const { id, at, data } of replies.iterate(until - LOOKBACK_MS, Math.min(until, reached))) {
+      reached = Number(at);
+      const message = parse(data);
+      if (message?.model?.providerID !== 'claude-agent') continue;
+      const windows = message.native?.rateLimit?.unifiedWindows;
+      if (!windows || typeof windows !== 'object') continue;
+      const folder = folderOf(sessionOf(id));
+      if (!folder || newest.has(folder)) continue;
+      newest.set(folder, { at: Number(at), windows });
+      if (folder === sought) break;
+    }
   }
   return newest;
 });
@@ -245,7 +255,8 @@ export const activeAccount = ({ home, files, database = databaseFile(home) }) =>
 /**
  * A reply's windows the way OpenChamber reports windows, as of `now`: share in
  * percent, length, reset in ms. A window whose reset has passed since the reply
- * starts afresh with the account's next request and is `idle` until then.
+ * is `idle`: nothing has used it since. The next week then runs already, five
+ * hours only begin with the account's next request.
  */
 export const toUsageWindows = (unified, now) => {
   const windows = {};
@@ -254,7 +265,9 @@ export const toUsageWindows = (unified, now) => {
     if (!window || typeof window !== 'object') continue;
     const resetAt = typeof window.resetsAt === 'number' && window.resetsAt > 0 ? window.resetsAt * 1000 : null;
     if (resetAt !== null && resetAt <= now) {
-      windows[label] = { usedPercent: 0, windowSeconds: seconds, resetAt: null, idle: true };
+      const length = seconds * 1000;
+      const next = name === WEEK ? resetAt + (Math.floor((now - resetAt) / length) + 1) * length : null;
+      windows[label] = { usedPercent: 0, windowSeconds: seconds, resetAt: next, idle: true };
       continue;
     }
     const usedPercent = typeof window.utilization === 'number' ? window.utilization * 100 : null;
@@ -284,35 +297,43 @@ export const listAccounts = (home, names = {}, files) => {
  * name for OpenChamber's own Claude reading when its folder (`~/.claude`) is
  * one of them, and `readings` for the others in the config's order, read from
  * OpenCode's database as of `now`: `short` asks for their 5-hour window too,
- * `restingSince` is the time of the account's newest reply.
+ * `restingSince` is the time of the account's newest reply. With `ownToo` such a
+ * reading comes for OpenChamber's account as well, as `own.reading`. `known`
+ * keeps the newest replies from one call to the next: a request counts as the
+ * last use of its account while it runs, long before its own reply is there.
  */
-export const claudeAgentAccounts = ({ home, now, names = {}, files, database = databaseFile(home) }) => {
+export const claudeAgentAccounts = ({ home, now, names = {}, ownToo = false, files, database = databaseFile(home), known = new Map() }) => {
   const folders = readFolders(home, files);
   if (!folders || folders.length < 2) return null;
   const homeClaude = realFolder(path.join(home, '.claude'));
-  const others = folders.filter((folder) => folder.real !== homeClaude);
-  const replies = readNewest({ file: database, home, now, folders, wanted: others.map((folder) => folder.real) });
   const own = folders.find((folder) => folder.real === homeClaude);
+  const others = folders.filter((folder) => folder !== own);
+  const wanted = own && ownToo ? folders : others;
+  const replies = readNewest({ file: database, home, now, folders, wanted: wanted.map((folder) => folder.real) });
+  const readingOf = (folder, id, name) => {
+    const newest = replies && (replies.get(folder.real) ?? known.get(folder.real));
+    if (newest) known.set(folder.real, newest);
+    return {
+      id,
+      accountKey: folder.key,
+      name,
+      result: newest ? { providerName: name, usage: { windows: toUsageWindows(newest.windows, now) } } : null,
+      sampledAt: now,
+      failure: newest ? null : { code: replies ? 'unused' : 'database', detail: null },
+      short: true,
+      restingSince: newest?.at ?? null,
+      passive: true,
+    };
+  };
+  const ownName = own && displayName(own, names, true);
   const used = new Set();
   return {
-    own: own ? { key: own.key, name: displayName(own, names, true) } : null,
+    own: own ? { key: own.key, name: ownName, reading: ownToo ? readingOf(own, 'claude', ownName) : null } : null,
     readings: others.map((folder) => {
       let id = `claude-agent:${slug(folder.key)}`;
       while (used.has(id)) id += '-';
       used.add(id);
-      const name = displayName(folder, names, false);
-      const newest = replies?.get(folder.real);
-      return {
-        id,
-        accountKey: folder.key,
-        name,
-        result: newest ? { providerName: name, usage: { windows: toUsageWindows(newest.windows, now) } } : null,
-        sampledAt: now,
-        failure: newest ? null : { code: replies ? 'unused' : 'database', detail: null },
-        short: true,
-        restingSince: newest?.at ?? null,
-        passive: true,
-      };
+      return readingOf(folder, id, displayName(folder, names, false));
     }),
   };
 };

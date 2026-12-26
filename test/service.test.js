@@ -592,6 +592,8 @@ describe('Claude Agent accounts', () => {
   let config;
   let database;
   let replyAt;
+  let proReplyAt;
+  let restedAt;
 
   before(async () => {
     // Two logins, the second under an alias as after a change of name; no credentials anywhere.
@@ -607,10 +609,16 @@ describe('Claude Agent accounts', () => {
     replyAt = now - HOUR;
     const alias = path.join(home, '.claude-2b');
     writeSession(alias, 'claude-m', replyAt);
+    proReplyAt = now - 3 * HOUR;
+    writeSession(path.join(home, '.claude'), 'claude-p', proReplyAt);
+    restedAt = now - 20 * 24 * HOUR;
+    writeSession(path.join(home, '.claude-3'), 'claude-r', restedAt);
     writeOpenCodeDatabase(database, {
       storage: { 'last-account': alias },
       replies: [
         { id: 'r1', chat: 'ses_max', at: replyAt, windows: unified({ five: [0.4, now + 2 * HOUR], seven: [0.3, now + 3 * 24 * HOUR] }), claudeSession: 'claude-m' },
+        { id: 'r2', chat: 'ses_pro', at: proReplyAt, windows: unified({ seven: [0.8, now + 24 * HOUR] }), claudeSession: 'claude-p' },
+        { id: 'r3', chat: 'ses_rested', at: restedAt, windows: unified({ seven: [0.6, now - 16 * 24 * HOUR] }), claudeSession: 'claude-r' },
       ],
     });
   });
@@ -670,6 +678,50 @@ describe('Claude Agent accounts', () => {
     behavior.claudeFive = 'notBegun';
     ({ body } = await refresh());
     assert.deepEqual([body.providers[0].windows[0].key, body.providers[0].windows[0].status], ['window-5h', 'idle']);
+  });
+
+  it('shows all accounts also while OpenChamber\'s own one is signed out', async () => {
+    behavior.configured = ['codex', 'opencode-go'];
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    const { body } = await refresh();
+    assert.deepEqual(body.providers.map(({ id, name, passive }) => [id, name, passive]), [
+      ['claude', 'Claude Pro', true], ['claude-agent:claude-2', 'Claude Max', true], ['codex', 'Codex', false],
+    ]);
+    const [pro] = body.providers;
+    assert.deepEqual([pro.accountKey, pro.restingSince, pro.stale, pro.error], ['~/.claude', proReplyAt, null, null]);
+    assert.deepEqual(pro.windows.map(({ key, usedPercent }) => [key, usedPercent]), [['window-7d', 80]]);
+    // The settings page keeps offering Claude, so that saving another choice there does not lose it.
+    const { body: choices } = await askJson('GET', '/providers');
+    assert.deepEqual(choices.providers.map(({ id, selected }) => [id, selected]), [['claude', true], ['codex', true], ['opencode-go', false]]);
+    await askJson('PUT', '/settings', { ...DEFAULTS, providers: ['codex'] });
+    assert.deepEqual((await askJson('GET', '/forecast')).body.providers.map(({ id }) => id), ['codex']);
+  });
+
+  it('turns to its last reply when OpenChamber cannot read it and one of its limits has reset since', async () => {
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    const own = async () => (await refresh()).body.providers[0];
+    behavior.resetAt = Date.now() + 2000;
+    behavior.claudeUsed = 97;
+    await own();
+    behavior.claude = 'fail';
+    const stale = await own();
+    assert.deepEqual([stale.stale?.code, stale.passive, stale.windows[0].usedPercent], ['provider', false, 97]);
+    await pause(behavior.resetAt - Date.now() + 50);
+    const replied = await own();
+    assert.deepEqual([replied.stale, replied.passive, replied.name, replied.windows[0].usedPercent], [null, true, 'Claude Pro', 80]);
+    behavior.claude = 'ok';
+    assert.equal((await own()).passive, false);
+  });
+
+  it('keeps showing an account that has rested for weeks, with the end of the week that runs now', async (t) => {
+    const before = await fs.readFile(config, 'utf8');
+    t.after(() => fs.writeFile(config, before));
+    await writeJson(config, { providers: { 'claude-agent': { settings: { configDir: ['~/.claude', '~/.claude-3'] } } } });
+    await askJson('PUT', '/settings', { ...DEFAULTS, accountNames: NAMES });
+    const rested = (await refresh()).body.providers[1];
+    assert.deepEqual([rested.name, rested.error, rested.restingSince], ['Claude (~/.claude-3)', null, restedAt]);
+    const [{ status, usedPercent, resetAt }] = rested.windows;
+    assert.deepEqual([status, usedPercent, Math.round((resetAt - restedAt) / HOUR / 24)], ['idle', 0, 25]);
   });
 
   it('reads again at once when a name changes', async () => {

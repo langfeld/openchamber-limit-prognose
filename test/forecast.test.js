@@ -237,6 +237,14 @@ describe('five-hour windows', () => {
     assert.equal(idle.elapsedPercent, null);
   });
 
+  it('knows how far an idle week has run, for it goes on without any use', () => {
+    const day = 24 * HOUR;
+    const week = forecastWindow({ usedPercent: 0, windowSeconds: 604800, resetAt: now + 3.5 * day, idle: true }, now, WEEK_MS);
+    assert.deepEqual([week.status, week.usedPercent, week.elapsedPercent, week.projectedPercent], ['idle', 0, 50, null]);
+    assert.equal(windowAt(week, now + day).elapsedPercent > 60, true);
+    assert.equal(windowAt(week, now + 4 * day).status, 'reset');
+  });
+
   it('advances a cached short window only until the reset', () => {
     const reading = forecastWindow(five(60, 150), now, FIVE_HOURS_MS);
     assert.equal(windowAt(reading, now + HOUR).elapsedPercent, 70);

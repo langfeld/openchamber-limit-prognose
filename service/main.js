@@ -12,7 +12,8 @@
 //
 // When OpenCode runs Claude Agent on several Claude logins, the accounts
 // OpenChamber does not read follow its Claude reading, read from OpenCode's own
-// database without any token (`claude-agent.js`).
+// database without any token (`claude-agent.js`). So does its own one while it
+// is signed out or OpenChamber cannot read it.
 //
 // With a desktop password OpenChamber asks for a sign-in. On Linux the user can
 // give the extension a device key for that; `access.py` keeps it in the keyring
@@ -242,10 +243,12 @@ const waitForSettings = (since) => new Promise((resolve) => {
 /** Last good quota result per provider, for a read that fails later. */
 const lastGood = new Map();
 
-const hasWeeklyWindow = (result) => [
+/** The windows of a quota result with their labels, those of single models too. */
+const windowsIn = (result) => [
   ...Object.entries(result.usage?.windows ?? {}),
   ...Object.values(result.usage?.models ?? {}).flatMap((usage) => Object.entries(usage?.windows ?? {})),
-].some(([label, window]) => weeklyWindowLength(label, window) !== null);
+];
+const hasWeeklyWindow = (result) => windowsIn(result).some(([label, window]) => weeklyWindowLength(label, window) !== null);
 
 const read = async () => {
   const lastRecorded = await lastRecordedLoaded;
@@ -283,7 +286,11 @@ const read = async () => {
 
   announceLimits(selectedModels);
   let shown = readings.filter(Boolean);
-  if (ids.includes('claude')) shown = withClaudeAccounts(shown, claudeAccounts());
+  // Signed out, Claude is no longer among the configured providers. Its accounts are still OpenCode's.
+  if (!chosen || chosen.includes('claude')) {
+    const own = shown.find((reading) => reading.id === 'claude');
+    shown = withClaudeAccounts(shown, claudeAccounts(!own || outdated(own)));
+  }
   updateActive();
   const forecast = buildForecast({ readings: shown, selectedModels, now: Date.now() });
   if (recording && settings.recordHistory) await recordHistory(forecast, lastRecorded);
@@ -292,10 +299,15 @@ const read = async () => {
 
 // ----- Claude Agent accounts -----
 
+/** Whether a provider could not be read and nothing it last told still holds, for one of its limits has reset since. */
+const outdated = ({ result, failure }) => failure !== null
+  && (!result || windowsIn(result).some(([, { resetAt }]) => typeof resetAt === 'number' && resetAt <= Date.now()));
+
+const lastReplies = new Map();
 /** OpenCode's Claude Agent accounts, or null with fewer than two; their trouble must not hide the other providers. */
-const claudeAccounts = () => {
+const claudeAccounts = (ownToo) => {
   try {
-    return claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames });
+    return claudeAgentAccounts({ home: os.homedir(), now: Date.now(), names: settings.accountNames, ownToo, known: lastReplies });
   } catch {
     return null;
   }
@@ -318,17 +330,13 @@ watchFile(switcherFile(os.homedir()), { interval: 1000 }, updateActive);
  */
 const withClaudeAccounts = (readings, accounts) => {
   if (!accounts) return readings;
-  const at = readings.findIndex((reading) => reading.id === 'claude');
-  const merged = [...readings];
-  if (at >= 0) {
-    merged[at] = { ...merged[at], short: true };
-    if (accounts.own) {
-      const { key, name } = accounts.own;
-      merged[at] = { ...merged[at], accountKey: key, displayName: name };
-    }
-  }
-  merged.splice(at >= 0 ? at + 1 : merged.length, 0, ...accounts.readings);
-  return merged;
+  const { own, readings: others } = accounts;
+  const read = readings.find((reading) => reading.id === 'claude');
+  let first = read && { ...read, short: true, ...(own ? { accountKey: own.key, displayName: own.name } : {}) };
+  // Its last reply in OpenCode, unless there is none and OpenChamber says more.
+  if (own?.reading && (!read || own.reading.result)) first = own.reading;
+  // Claude is the first of the providers.
+  return [...(first ? [first] : []), ...others, ...readings.filter((reading) => reading !== read)];
 };
 
 const rounded = (value) => (value === null ? null : Math.round(value * 10) / 10);
@@ -502,12 +510,15 @@ const providerChoices = async () => {
   const { client, shownProviders, selectedModels } = await readOpenChamber();
   const configured = await configuredProviders(client, LIST_TIMEOUT_MS);
   const chosen = settings.providers ?? shownProviders;
+  const accounts = listAccounts(os.homedir(), settings.accountNames);
+  // Also while signed out: the accounts still show, and a saved choice must not lose them.
+  const offered = accounts.length > 0 && !configured.includes('claude') ? ['claude', ...configured] : configured;
   return {
     connected: client.connected,
-    claudeAccounts: listAccounts(os.homedir(), settings.accountNames),
+    claudeAccounts: accounts,
     modelLimits: modelLimits(selectedModels),
     following: settings.providers === null,
-    providers: configured
+    providers: offered
       .filter((id) => PROVIDER_NAMES.has(id) || chosen?.includes(id))
       .map((id) => {
         const good = lastGood.get(id);

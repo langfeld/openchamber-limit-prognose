@@ -11,6 +11,7 @@ import {
 import { unified, writeOpenCodeDatabase, writeSession } from './opencode-db.js';
 
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const now = Date.UTC(2026, 11, 11, 10, 0);
 
 let home;
@@ -104,6 +105,12 @@ describe('toUsageWindows', () => {
     assert.equal(windows['7d'].idle, undefined);
   });
 
+  it('knows when a week ends that began since, however many have passed', () => {
+    for (const [reset, next] of [[now, now + 7 * DAY], [now - HOUR, now + 7 * DAY - HOUR], [now - 7 * DAY, now + 7 * DAY], [now - 16 * DAY, now + 5 * DAY]]) {
+      assert.deepEqual(toUsageWindows(unified({ seven: [0.9, reset] }), now), { '7d': { usedPercent: 0, windowSeconds: 604800, resetAt: next, idle: true } });
+    }
+  });
+
   it('leaves out windows it does not know and keeps a missing share unknown', () => {
     const windows = toUsageWindows({ seven_day_overage_included: { utilization: 0.1 }, seven_day: { resetsAt: Math.floor((now + HOUR) / 1000) } }, now);
     assert.deepEqual(windows, { '7d': { usedPercent: null, windowSeconds: 604800, resetAt: Math.floor((now + HOUR) / 1000) * 1000 } });
@@ -122,6 +129,26 @@ describe('readNewest', () => {
     assert.equal(newest.get(max).windows.five_hour.utilization, 0.4);
     // The same when only the account at rest is wanted.
     assert.deepEqual(readNewest({ file: database, home, now, folders: both(), wanted: [max] }), new Map([[max, newest.get(max)]]));
+  });
+
+  it('looks for each account from its own last use back', () => {
+    const rest = path.join(home, 'rest');
+    const folders = ['one', 'two', 'three', 'four'].map((name) => path.join(rest, name));
+    const [one, two, three, four] = folders;
+    // In use all the time. The search for the others leaves it out.
+    writeSession(one, 's1', now - HOUR);
+    writeSession(two, 's2', now - 20 * DAY);
+    writeSession(three, 's3', now - 40 * DAY);
+    // Used elsewhere since its last reply in OpenCode.
+    writeSession(four, 's4', now - 15 * DAY);
+    writeSession(four, 's5', now - 2 * DAY);
+    const file = path.join(rest, 'opencode.db');
+    const reply = (id, days, claudeSession) => ({ id, chat: `ses_${id}`, at: now - days * DAY, windows: unified({ seven: [0.5, now] }), claudeSession });
+    writeOpenCodeDatabase(file, {
+      replies: [reply('r1', 1 / 24, 's1'), reply('r2', 20, 's2'), reply('r3', 21, 's2'), reply('r4', 40, 's3'), reply('r5', 15, 's4'), reply('r6', 30, 's1')],
+    });
+    const newest = readNewest({ file, home: rest, now, folders: folders.map((real) => ({ real })), wanted: [three, four, two] });
+    assert.deepEqual([...newest].map(([folder, { at }]) => [path.basename(folder), (now - at) / DAY]), [['two', 20], ['three', 40]]);
   });
 
   it('asks OpenCode\'s storage when the accounts share their session files', () => {
@@ -197,7 +224,7 @@ describe('claudeAgentAccounts', () => {
   it('names OpenChamber\'s account and reads the others', () => {
     writeConfig(['~/.claude', '~/.claude-2b']);
     const accounts = claudeAgentAccounts({ home, now, names, database });
-    assert.deepEqual(accounts.own, { key: '~/.claude', name: 'Claude Pro' });
+    assert.deepEqual(accounts.own, { key: '~/.claude', name: 'Claude Pro', reading: null });
     assert.equal(accounts.readings.length, 1);
     const [reading] = accounts.readings;
     assert.equal(reading.id, 'claude-agent:claude-2');
@@ -211,6 +238,41 @@ describe('claudeAgentAccounts', () => {
     assert.equal(Math.round(reading.result.usage.windows['5h'].usedPercent), 40);
   });
 
+  it('reads OpenChamber\'s account the same way when asked to, as the provider it is', () => {
+    writeConfig(['~/.claude', '~/.claude-2b']);
+    const { own, readings: [other] } = claudeAgentAccounts({ home, now, names, ownToo: true, database });
+    const { result, ...reading } = own.reading;
+    assert.deepEqual(reading, {
+      id: 'claude', accountKey: '~/.claude', name: 'Claude Pro', sampledAt: now, failure: null, short: true, restingSince: now - 30 * 60 * 1000, passive: true,
+    });
+    assert.equal(result.usage.windows['7d'].usedPercent, 90);
+    assert.deepEqual([other.id, other.restingSince], ['claude-agent:claude-2', now - 2 * HOUR]);
+  });
+
+  it('knows an account by its last reply also after a long rest', () => {
+    writeConfig(['~/.claude', '~/.claude-2']);
+    const [reading] = claudeAgentAccounts({ home, now: now + 20 * DAY, names, database }).readings;
+    assert.equal(reading.restingSince, now - 2 * HOUR);
+    assert.deepEqual(reading.result.usage.windows, {
+      '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true },
+      '7d': { usedPercent: 0, windowSeconds: 604800, resetAt: now + 26 * DAY, idle: true },
+    });
+  });
+
+  it('keeps the last reply of an account while its next request runs', (t) => {
+    writeConfig(['~/.claude', '~/.claude-2']);
+    const later = now + 20 * DAY;
+    const read = (known) => claudeAgentAccounts({ home, now: later, names, database, known }).readings[0];
+    const known = new Map();
+    const before = read(known);
+    // Its session grows from the start, but the reply with the limits comes at the end.
+    writeSession(max, 'next', later);
+    t.after(() => fs.rmSync(path.join(max, 'projects', '-home-me-project', 'next.jsonl')));
+    assert.equal(before.restingSince, now - 2 * HOUR);
+    assert.deepEqual(read(known), before);
+    assert.equal(read(new Map()).failure.code, 'unused');
+  });
+
   it('names an account by its folder without a name of its own', () => {
     writeConfig(['~/.claude', '~/.claude-2']);
     const accounts = claudeAgentAccounts({ home, now, database });
@@ -218,14 +280,14 @@ describe('claudeAgentAccounts', () => {
     assert.equal(accounts.readings[0].name, 'Claude (~/.claude-2)');
   });
 
-  it('says what is missing instead of values', () => {
-    writeConfig(['~/.claude', '~/.claude-2']);
+  it('says what is missing instead of values', (t) => {
+    writeConfig(['~/.claude', '~/.claude-2', '~/.claude-3']);
+    fs.mkdirSync(path.join(home, '.claude-3'));
+    t.after(() => fs.rmSync(path.join(home, '.claude-3'), { recursive: true }));
+    const { readings } = claudeAgentAccounts({ home, now, database });
+    assert.deepEqual(readings.map(({ failure }) => failure), [null, { code: 'unused', detail: null }]);
     const broken = claudeAgentAccounts({ home, now, database: path.join(home, 'missing.db') });
-    assert.deepEqual(broken.readings[0].failure, { code: 'database', detail: null });
-    assert.equal(broken.readings[0].result, null);
-    // A week later nothing of Max is recent enough.
-    const later = claudeAgentAccounts({ home, now: now + 9 * 24 * HOUR, database });
-    assert.deepEqual(later.readings[0].failure, { code: 'unused', detail: null });
+    for (const { failure, result } of broken.readings) assert.deepEqual([failure, result], [{ code: 'database', detail: null }, null]);
   });
 
   it('stays out of the way with a single account', () => {

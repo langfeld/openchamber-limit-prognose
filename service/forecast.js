@@ -49,7 +49,7 @@ const elapsedMs = ({ resetAt, windowMs }, at) => Math.max(0, windowMs - (resetAt
 
 /** Advance the mark and its tooltip even on a cached answer. Only a new reading can change the pace. */
 export const windowAt = (window, now) => {
-  if (window.status === 'idle' || window.usedPercent === null || window.resetAt === null) return window;
+  if (window.usedPercent === null || window.resetAt === null) return window;
   if (window.resetAt <= now) return { ...window, ...NO_FORECAST, status: 'reset' };
   return { ...window, elapsedPercent: (elapsedMs(window, now) / window.windowMs) * 100 };
 };
@@ -63,7 +63,7 @@ export const windowAt = (window, now) => {
  * - `early`: the window's first seventh, no projection yet;
  * - `exhausted`: used up;
  * - `reset`: the reset lies before `now`, so the reading predates the new window;
- * - `idle`: not running: reset since and not used again, or not begun yet (`window.idle`);
+ * - `idle`: not used since its reset, or not begun yet (`window.idle`);
  * - `unknown`: no share, or no reset time to count from.
  *
  * The verdict follows the whole percent the section shows, so a forecast shown

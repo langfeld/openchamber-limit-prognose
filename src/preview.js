@@ -27,12 +27,15 @@ const codex = (used) => ({
   usage: { windows: { ...weekly('5h', 12, CODEX_RESET, 18000), ...weekly('weekly', used, CODEX_RESET) } },
 });
 const reading = (result, sampledAt, failure = null) => ({ id: result.providerId, name: result.providerName, result, sampledAt, failure });
-/** A further Claude Agent account as the service reads it from OpenCode's database. */
-const secondAccount = (now, windows, restingMinutes) => ({
-  id: 'claude-agent:claude-2', accountKey: '~/.claude-2', name: 'Claude Max', sampledAt: now, failure: null,
-  result: { providerName: 'Claude Max', usage: { windows } },
+/** A Claude account as the service reads it from OpenCode's database. */
+const lastReply = (id, accountKey, name) => (now, windows, restingMinutes) => ({
+  id, accountKey, name, sampledAt: now, failure: null,
+  result: { providerName: name, usage: { windows } },
   short: true, passive: true, restingSince: now - restingMinutes * 60 * 1000,
 });
+const secondAccount = lastReply('claude-agent:claude-2', '~/.claude-2', 'Claude Max');
+/** The one OpenChamber reads, while it is signed out. */
+const signedOut = lastReply('claude', '~/.claude', 'Claude Pro');
 
 const SCENARIOS = [
   {
@@ -62,6 +65,23 @@ const SCENARIOS = [
           secondAccount(now, { '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true }, ...weekly('7d', 22, SECOND_RESET) }, 26 * 60),
         ],
         selectedModels: { claude: ['Fable'] },
+        now,
+      }),
+    }),
+  },
+  {
+    title: 'Zwei Claude-Konten: Pro abgemeldet, Max ruht lange',
+    now: new Date('2026-11-05T12:36:00+01:00').getTime(),
+    state: (now) => ({
+      activeAccount: '~/.claude-2',
+      data: buildForecast({
+        readings: [
+          signedOut(now, weekly('7d', 41, CLAUDE_RESET), 3 * 60),
+          secondAccount(now, {
+            '5h': { usedPercent: 0, windowSeconds: 18000, resetAt: null, idle: true },
+            '7d': { usedPercent: 0, windowSeconds: 604800, resetAt: SECOND_RESET, idle: true },
+          }, 12 * 24 * 60),
+        ],
         now,
       }),
     }),
